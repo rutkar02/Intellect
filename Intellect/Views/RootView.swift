@@ -145,7 +145,13 @@ struct RootView: View {
         NavigationSplitView {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
-                    Image(systemName: "infinity").font(.system(size: 25, weight: .semibold)).foregroundStyle(Palette.accent)
+                    Image("SpiralMark")
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 25, height: 25)
+                        .foregroundStyle(Palette.accent)
+                        .accessibilityHidden(true)
                     Text("Intellect").font(.title2.weight(.semibold))
                 }.padding(.horizontal, 18).padding(.vertical, 18)
                 List(selection: Binding<AppSection?>(

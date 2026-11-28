@@ -1,6 +1,8 @@
-# Intellect ∞
+# Intellect
 
 Intellect is a native personal reading library for iOS 17+ and macOS 14+. Save a link or text, read offline, and track active reading across devices. Xcode builds the two apps from the same SwiftUI target.
+
+The logo uses the [Phosphor Spiral](https://icon-sets.iconify.design/ph/spiral/) under its [MIT license](Intellect/Assets.xcassets/PhosphorLicense.dataset/LICENSE.txt).
 
 ## Run on your devices
 
