@@ -12,6 +12,18 @@ struct Article: Codable, Equatable {
     var tags: [String] = []
     var added = Date()
 
+    var needsImportRepair: Bool {
+        guard let host = url?.host?.lowercased(),
+              host == "x.com" || host.hasSuffix(".x.com") ||
+              host == "twitter.com" || host.hasSuffix(".twitter.com") else { return false }
+        let blocks = text.split(whereSeparator: \.isNewline).map {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }.filter { !$0.isEmpty }
+        let pageLabels: Set<String> = ["article", "conversation", "post", "thread"]
+        return blocks.isEmpty || ((blocks.contains("conversation") || title.hasSuffix(" / X")) &&
+                                  blocks.allSatisfy(pageLabels.contains))
+    }
+
     var minutes: Int {
         max(1, Int(ceil(Double(text.split(whereSeparator: \.isWhitespace).count) / 230)))
     }

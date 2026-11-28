@@ -4,7 +4,7 @@ import ImageIO
 import UniformTypeIdentifiers
 
 enum ImportError: LocalizedError {
-    case invalidURL, limited, tooLarge, empty, unavailable
+    case invalidURL, limited, tooLarge, empty, unavailable, xUnavailable
     var errorDescription: String? {
         switch self {
         case .invalidURL: "Enter a valid web link."
@@ -12,6 +12,7 @@ enum ImportError: LocalizedError {
         case .tooLarge: "This page is too large. Try pasting the article text."
         case .empty: "Enter some article text."
         case .unavailable: "Readable text could not be extracted. You can paste the article instead."
+        case .xUnavailable: "The X post could not be retrieved through Xtracticle. Try again later or paste the text from the original."
         }
     }
 }
@@ -36,6 +37,9 @@ enum ImportError: LocalizedError {
     }
 
     static func fetch(_ source: URL) async throws -> Article {
+        if let endpoint = XPostImport.endpoint(for: source) {
+            return try await fetchXPost(source, endpoint: endpoint)
+        }
         let (data, response) = try await download(source, limit: 4_000_000)
         let encoding: String.Encoding
         if let name = response.textEncodingName {
@@ -51,6 +55,7 @@ enum ImportError: LocalizedError {
         let result = try await parser.parse(html, social: isSocial(origin))
         guard result["limited"] as? Bool != true else { throw ImportError.limited }
         var article = try text(result["text"] as? String ?? "", title: result["title"] as? String ?? "", url: source)
+        guard !article.needsImportRepair else { throw ImportError.unavailable }
         article.author = String((result["author"] as? String ?? "").prefix(200))
         if let raw = result["cover"] as? String, !raw.isEmpty,
            let url = URL(string: raw, relativeTo: origin)?.absoluteURL,
@@ -61,15 +66,31 @@ enum ImportError: LocalizedError {
         return article
     }
 
+    private static func fetchXPost(_ source: URL, endpoint: URL) async throws -> Article {
+        do {
+            let (data, response) = try await download(endpoint, limit: 1_000_000, allowRedirects: false)
+            guard ["text/plain", "text/markdown"].contains(response.mimeType ?? "") else {
+                throw ImportError.xUnavailable
+            }
+            var article = try XPostImport.parse(String(decoding: data, as: UTF8.self), source: source)
+            if let cover = article.cover { article.coverData = await thumbnail(cover) }
+            return article
+        } catch {
+            try Task.checkCancellation()
+            if let failure = error as? ImportError, case .tooLarge = failure { throw failure }
+            throw ImportError.xUnavailable
+        }
+    }
+
     private static func isSocial(_ url: URL) -> Bool {
         guard let host = url.host?.lowercased() else { return false }
         return host == "x.com" || host.hasSuffix(".x.com") || host == "twitter.com" || host.hasSuffix(".twitter.com")
     }
 
-    private nonisolated static func download(_ url: URL, limit: Int) async throws -> (Data, HTTPURLResponse) {
+    private nonisolated static func download(_ url: URL, limit: Int, allowRedirects: Bool = true) async throws -> (Data, HTTPURLResponse) {
         var request = URLRequest(url: url, timeoutInterval: 15)
         request.httpShouldHandleCookies = false
-        let (bytes, response) = try await Network.session.bytes(for: request)
+        let (bytes, response) = try await Network.session.bytes(for: request, delegate: allowRedirects ? nil : NoRedirects.shared)
         guard let http = response as? HTTPURLResponse else { throw ImportError.unavailable }
         if [401, 402, 403, 429, 451].contains(http.statusCode) { throw ImportError.limited }
         guard (200..<300).contains(http.statusCode) else { throw ImportError.unavailable }
@@ -97,6 +118,60 @@ enum ImportError: LocalizedError {
         CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.68] as CFDictionary)
         guard CGImageDestinationFinalize(destination), buffer.length <= 180_000 else { return nil }
         return buffer as Data
+    }
+}
+
+@MainActor enum XPostImport {
+    static func endpoint(for source: URL) -> URL? {
+        guard let host = source.host?.lowercased(),
+              ["x.com", "www.x.com", "mobile.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com"].contains(host),
+              source.user == nil, source.password == nil,
+              ["https", "http"].contains(source.scheme?.lowercased() ?? "") else { return nil }
+        let parts = ArticleIdentity.canonical(source).path.split(separator: "/")
+        guard parts.count == 3, parts[0] == "i", parts[1] == "status",
+              !parts[2].isEmpty, parts[2].count <= 20,
+              parts[2].utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+        return URL(string: "https://xtracticle.com/api/markdown/\(parts[2])")?.appending(queryItems: [
+            .init(name: "format", value: "text"), .init(name: "thread", value: "1"),
+            .init(name: "front_matter", value: "1")
+        ])
+    }
+
+    static func parse(_ response: String, source: URL) throws -> Article {
+        let lines = response.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        guard lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") else {
+            throw ImportError.xUnavailable
+        }
+        let fields = lines[1..<end]
+        func value(_ key: String) -> String {
+            guard let line = fields.first(where: { $0.hasPrefix(key + ": ") }) else { return "" }
+            let raw = String(line.dropFirst(key.count + 2))
+            return (try? JSONDecoder().decode(String.self, from: Data(raw.utf8))) ?? raw
+        }
+        let title = value("title")
+        let author = value("author")
+        guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ImportError.xUnavailable }
+
+        var body = lines.dropFirst(end + 1).drop(while: \.isEmpty)
+        // The plain-text export can repeat its metadata before a divider.
+        if body.first == title, let divider = body.prefix(12).firstIndex(of: String(repeating: "-", count: 40)),
+           body[..<divider].contains(where: { $0.hasPrefix("Source: https://") }) {
+            body = body[(divider + 1)...].drop(while: \.isEmpty)
+        }
+
+        var cover: URL?
+        if let first = body.first, first.hasPrefix("[Image: "), first.hasSuffix("]"),
+           let candidate = URL(string: String(first.dropFirst(8).dropLast())),
+           candidate.scheme == "https", candidate.host == "pbs.twimg.com",
+           candidate.user == nil, candidate.password == nil {
+            cover = candidate
+            body = body.dropFirst()
+        }
+        var article = try ArticleImporter.text(body.joined(separator: "\n"), title: title, url: source)
+        article.author = String(author.prefix(200))
+        article.cover = cover
+        guard !article.needsImportRepair else { throw ImportError.xUnavailable }
+        return article
     }
 }
 
@@ -174,11 +249,9 @@ enum ImportError: LocalizedError {
       return {parts, score: length - 2 * links + (candidate.matches('article,[itemprop=articleBody]') ? 100 : 0)};
     }).sort((a,b) => b.score - a.score)[0];
     let parts = primary?.parts || [];
-    if ((!social && parts.join(' ').length < 150) || (social && parts.length === 0)) {
+    if (!social && parts.join(' ').length < 150) {
       const generic = blocks(root);
-      const description = clean(meta('og:description','twitter:description','description'));
-      if (!social && generic.join(' ').length >= 150) parts = generic;
-      else if (social && description.length >= 25 && !/log in|sign up|javascript is not available|on x/i.test(description)) parts = [description];
+      if (generic.join(' ').length >= 150) parts = generic;
     }
     const text = parts.filter((part,index) => index === 0 || part !== parts[index-1]).join('\n\n');
     if ((!social && text.length < 100) || (social && (!text || /javascript is not available|something went wrong/i.test(text)))) {

@@ -21,12 +21,21 @@ struct IntellectChecks {
         try testReadingClock()
         try await testStoreAndReplication()
         try await testImport()
+        try testXImportAndRepair()
         try await testReader()
         if let address = ProcessInfo.processInfo.environment["INTELLECT_TEST_ARTICLE_URL"] {
             let url = try ArticleImporter.url(address)
             let article = try await ArticleImporter.fetch(url)
             try check(article.url == url && !article.title.isEmpty && article.text.count > 300,
                       "Live public URL returned readable content and retained its source")
+            if url.path.hasSuffix("/2126380579512057911") {
+                try check(article.title == "Machine architecture and the objectivity crisis of Machine Hermeneutics" &&
+                          article.author.contains("Jack Clark") && article.text.split(whereSeparator: \.isWhitespace).count > 800 &&
+                          article.coverData != nil && !article.needsImportRepair && !article.text.hasPrefix("Author:"),
+                          "Exact X article imports its real body, byline and offline cover")
+                try await testReader(article: article)
+                print("Jack Clark’s X article imported and rendered in the Mac reader.")
+            }
             print("Live public URL import passed.")
         }
         print("All Intellect checks passed.")
@@ -199,7 +208,64 @@ struct IntellectChecks {
         try check(social["limited"] as? Bool == true, "X login wall falls back to paste")
     }
 
-    static func testReader() async throws {
+    static func testXImportAndRepair() throws {
+        let url = URL(string: "https://x.com/sample/status/1234?s=20")!
+        let endpoint = XPostImport.endpoint(for: url)
+        try check(endpoint?.absoluteString == "https://xtracticle.com/api/markdown/1234?format=text&thread=1&front_matter=1",
+                  "Xtracticle receives the public post ID without the link’s tracking parameters")
+        try check(XPostImport.endpoint(for: URL(string: "https://x.com.example.net/sample/status/1234")!) == nil &&
+                  XPostImport.endpoint(for: URL(string: "https://x.com/i/article/1234")!) == nil,
+                  "Unrelated hosts and standalone article IDs do not use the post API")
+        let response = """
+            ---
+            title: "A public article"
+            author: "An Author (@sample)"
+            ---
+
+            A public article
+
+            Author: An Author (@sample)
+            Date: November 27, 2026
+            Source: https://x.com/sample/status/1234
+
+            ----------------------------------------
+
+            [Image: https://pbs.twimg.com/media/test.jpg]
+
+            This is the article text.
+
+            A second paragraph.
+            """
+        let article = try XPostImport.parse(response, source: url)
+        try check(article.title == "A public article" && article.author == "An Author (@sample)" &&
+                  article.text == "This is the article text.\n\nA second paragraph." &&
+                  article.cover?.host == "pbs.twimg.com" && article.url == url, "Read API document and strip the export header")
+        do {
+            _ = try XPostImport.parse("---\ntitle: \"Shell\"\n---\n\nArticle\n\nConversation", source: url)
+            throw CheckFailure(label: "Expected X page chrome to be rejected")
+        } catch ImportError.xUnavailable {}
+
+        let schema = Schema([StoredRecord.self])
+        let config = ModelConfiguration("Repair test", schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        let library = try Library(container: ModelContainer(for: schema, configurations: config))
+        let old = Article(title: "X page title", text: "Article\n\nConversation", url: url,
+                          category: "Research", tags: ["AI"])
+        let id = try library.add(old).id
+        library.setState(id, ArticleState(favorite: true))
+        library.setPosition(id, Position(block: 2, offset: 0.4, fraction: 0.5))
+        library.addAnnotation(Annotation(articleID: id, quote: "", note: "Keep this"))
+        let repaired = try library.repairImport(id, replacing: old, with: article)
+        let saved = library.article(id)
+        try check(repaired && saved?.article.text == article.text && saved?.position == Position() &&
+                  saved?.state.favorite == true && saved?.article.category == old.category &&
+                  saved?.article.tags == old.tags && saved?.article.added == old.added &&
+                  library.annotations(for: id).first?.value.note == "Keep this" && library.articles.count == 1,
+                  "Repair updates the existing entry, preserves its organization and starts the real text at the top")
+        let stale = try library.repairImport(id, replacing: old, with: article)
+        try check(!stale, "A stale repair cannot overwrite the current entry")
+    }
+
+    static func testReader(article liveArticle: Article? = nil) async throws {
         let schema = Schema([StoredRecord.self])
         let config = ModelConfiguration("Reader test", schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
         let library = try Library(container: ModelContainer(for: schema, configurations: config),
@@ -207,10 +273,18 @@ struct IntellectChecks {
         let article = Article(title: "Offline reader test", text: (1...22).map {
             "Paragraph \($0) · Readable words saved as local content. " + String(repeating: "Testing scroll position. ", count: 15)
         }.joined(separator: "\n\n") + "\n\n<script>window.hostile = true</script>")
-        let saved = try library.add(article)
         let restore = Position(block: 8, offset: 0.25, fraction: 0.4, character: 100)
-        library.setPosition(saved.id, restore)
-        library.addAnnotation(Annotation(articleID: saved.id, quote: "Paragraph 8", note: "", block: 8, start: 0, end: 11))
+        let saved: (id: String, existing: Bool)
+        if let liveArticle {
+            let shell = Article(title: "X page shell", text: "Article\n\nConversation", url: liveArticle.url)
+            saved = try library.add(shell)
+            let repaired = try library.repairImport(saved.id, replacing: shell, with: liveArticle)
+            try check(repaired && library.articles.count == 1, "The live article repairs the saved shell in place")
+        } else {
+            saved = try library.add(article)
+            library.setPosition(saved.id, restore)
+            library.addAnnotation(Annotation(articleID: saved.id, quote: "Paragraph 8", note: "", block: 8, start: 0, end: 11))
+        }
         let tracker = ReadingTracker(articleID: saved.id, library: library)
         var ready = false
         var positions: [Position] = []
@@ -239,6 +313,16 @@ struct IntellectChecks {
             try await Task.sleep(for: .milliseconds(100))
         }
         try check(ready, "Reader becomes ready after WebKit renders offline content")
+        if let liveArticle {
+            let rendered = try await web.callAsyncJavaScript("""
+                return { title: document.querySelector('h1').textContent,
+                         words: Array.from(document.querySelectorAll('main p')).map(p => p.textContent).join(' ').split(/\\s+/).length,
+                         cover: document.querySelector('main img')?.complete };
+                """, arguments: [:], in: nil, contentWorld: .defaultClient) as? [String: Any]
+            try check(rendered?["title"] as? String == liveArticle.title && (rendered?["words"] as? Int ?? 0) > 800 &&
+                      rendered?["cover"] as? Bool == true, "Mac WebKit displays the live X article body and cover")
+            return
+        }
         let render = try await web.callAsyncJavaScript("""
             return { title: document.querySelector('h1')?.textContent, marker: document.querySelector('mark')?.textContent,
                      escaped: document.querySelector('main').textContent.includes('<script>'), y: scrollY,

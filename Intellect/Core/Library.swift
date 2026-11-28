@@ -125,6 +125,21 @@ final class Library {
         guard self.article(id) != nil else { return }
         perform { try write(make(id, .article(article))) }
     }
+    func repairImport(_ id: String, replacing original: Article, with imported: Article) throws -> Bool {
+        guard article(id)?.article == original, original.needsImportRepair, original.url == imported.url,
+              !imported.needsImportRepair else { return false }
+        var replacement = original
+        replacement.title = imported.title
+        replacement.text = imported.text
+        replacement.author = imported.author.isEmpty ? original.author : imported.author
+        if let cover = imported.cover {
+            replacement.cover = cover
+            replacement.coverData = imported.coverData ?? (cover == original.cover ? original.coverData : nil)
+        }
+        try write([make(id, .article(replacement)), make("position:" + id, .position(Position()))])
+        return true
+    }
+
     func setPreferences(_ value: Preferences) { perform { try write(make("settings", .settings(value))) } }
 
     func deleteArticle(_ id: String) {

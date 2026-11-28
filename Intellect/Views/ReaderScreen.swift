@@ -21,6 +21,8 @@ struct ReaderScreen: View {
     @State private var shown = false
     @State private var annotationDraft = ""
     @State private var noteDraft: ReaderSelection?
+    @State private var repairAttempt = 0
+    @State private var repairError: String?
 
     enum Sheet: String, Identifiable {
         case appearance, edit, annotations, note
@@ -39,46 +41,50 @@ struct ReaderScreen: View {
     var body: some View {
         observers(
             VStack(spacing: 0) {
-                ProgressView(value: entry.state.completed ? 1 : position.fraction)
-                    .progressViewStyle(.linear).tint(Palette.lime).labelsHidden()
-                    .accessibilityLabel("Reading progress")
-                    .accessibilityValue("\(Int((entry.state.completed ? 1 : position.fraction) * 100)) percent")
-                ReaderWeb(entry: entry, preferences: library.preferences, annotations: library.annotations(for: entry.id)) {
-                    tracker.setReady($0)
-                } position: {
-                    position = $0
-                    positionDirty = true
-                } selection: {
-                    selection = $0
-                } interaction: {
-                    tracker.interact()
-                }
-                HStack {
-                    if tracker.idle {
-                        Button("Resume tracking", systemImage: "play.circle") { tracker.interact() }
-                            .buttonStyle(.plain).foregroundStyle(Palette.lime)
-                    } else {
-                        Label(durationLabel(library.statistics().articleTimes[entry.id, default: 0], showSeconds: true) + " tracked", systemImage: "clock")
-                            .foregroundStyle(.secondary)
+                if entry.article.needsImportRepair {
+                    incompleteImport
+                } else {
+                    ProgressView(value: entry.state.completed ? 1 : position.fraction)
+                        .progressViewStyle(.linear).tint(Palette.lime).labelsHidden()
+                        .accessibilityLabel("Reading progress")
+                        .accessibilityValue("\(Int((entry.state.completed ? 1 : position.fraction) * 100)) percent")
+                    ReaderWeb(entry: entry, preferences: library.preferences, annotations: library.annotations(for: entry.id)) {
+                        tracker.setReady($0)
+                    } position: {
+                        position = $0
+                        positionDirty = true
+                    } selection: {
+                        selection = $0
+                    } interaction: {
+                        tracker.interact()
                     }
-                    Spacer()
-                    if let selection {
-                        Button("Highlight", systemImage: "highlighter") { addNote(selection, text: "") }
-                            .buttonStyle(.borderless)
+                    HStack {
+                        if tracker.idle {
+                            Button("Resume tracking", systemImage: "play.circle") { tracker.interact() }
+                                .buttonStyle(.plain).foregroundStyle(Palette.lime)
+                        } else {
+                            Label(durationLabel(library.statistics().articleTimes[entry.id, default: 0], showSeconds: true) + " tracked", systemImage: "clock")
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if let selection {
+                            Button("Highlight", systemImage: "highlighter") { addNote(selection, text: "") }
+                                .buttonStyle(.borderless)
+                        }
+                        Button("Add Note", systemImage: "note.text.badge.plus") { compose(selection) }
+                            .labelStyle(.iconOnly).buttonStyle(.borderless)
+                        Button(entry.state.completed ? "Completed" : "Mark Complete",
+                               systemImage: entry.state.completed ? "checkmark.circle.fill" : "checkmark.circle") {
+                            changeState { $0.completed.toggle() }
+                        }.buttonStyle(.borderless)
+                            #if os(macOS)
+                            .keyboardShortcut(.return, modifiers: [.command, .shift])
+                            #endif
                     }
-                    Button("Add Note", systemImage: "note.text.badge.plus") { compose(selection) }
-                        .labelStyle(.iconOnly).buttonStyle(.borderless)
-                    Button(entry.state.completed ? "Completed" : "Mark Complete",
-                           systemImage: entry.state.completed ? "checkmark.circle.fill" : "checkmark.circle") {
-                        changeState { $0.completed.toggle() }
-                    }.buttonStyle(.borderless)
-                        #if os(macOS)
-                        .keyboardShortcut(.return, modifiers: [.command, .shift])
-                        #endif
+                    .font(.caption)
+                    .padding(.vertical, 9).padding(.horizontal, 14)
+                    .background(Palette.surface)
                 }
-                .font(.caption)
-                .padding(.vertical, 9).padding(.horizontal, 14)
-                .background(Palette.surface)
             }
             .navigationTitle(entry.article.title)
             #if os(iOS)
@@ -126,6 +132,26 @@ struct ReaderScreen: View {
                 tracker.setVisible(value)
                 if !value { savePosition() }
             }
+            .task(id: repairAttempt) {
+                guard entry.article.needsImportRepair, let source = entry.article.url else { return }
+                repairError = nil
+                do {
+                    let imported = try await ArticleImporter.fetch(source)
+                    try Task.checkCancellation()
+                    let repaired = try library.repairImport(entry.id, replacing: entry.article, with: imported)
+                    if !repaired, library.article(entry.id)?.article.needsImportRepair == true {
+                        repairError = "The saved entry changed while importing. Try again."
+                    }
+                } catch {
+                    if !Task.isCancelled { repairError = error.localizedDescription }
+                }
+            }
+            .onChange(of: entry.article.needsImportRepair) { _, incomplete in
+                if !incomplete {
+                    positionDirty = false
+                    position = entry.position
+                }
+            }
             .task {
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: .seconds(1)) } catch { break }
@@ -136,8 +162,27 @@ struct ReaderScreen: View {
         )
     }
 
+    private var incompleteImport: some View {
+        Group {
+            if let repairError {
+                ContentUnavailableView {
+                    Label("Article text unavailable", systemImage: "doc.badge.ellipsis")
+                } description: {
+                    Text(repairError)
+                } actions: {
+                    Button("Retry Import") { repairAttempt += 1 }
+                    Button("Edit Article") { sheet = .edit }
+                }
+            } else {
+                ProgressView("Fetching article text…")
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Palette.background)
+    }
+
     private var canTrack: Bool {
-        shown && phase == .active && windowActive && deviceAwake && !covered && sheet == nil
+        shown && phase == .active && windowActive && deviceAwake && !covered && sheet == nil && !entry.article.needsImportRepair
     }
 
     private func savePosition() {
