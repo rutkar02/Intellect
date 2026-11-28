@@ -1,0 +1,290 @@
+import SwiftUI
+
+struct LibraryView: View {
+    let library: Library
+    let add: () -> Void
+    let open: (String) -> Void
+    @State private var filter: Filter = .all
+    @State private var sort: Sort = .newest
+    @State private var search = ""
+    @State private var tag: String?
+    @State private var deleting: LibraryArticle?
+
+    enum Filter: String, CaseIterable, Identifiable {
+        case all = "All", unread = "Unread", reading = "Reading", completed = "Completed"
+        case favorites = "Favorites", archived = "Archived", vault = "Highlights & Notes"
+        var id: Self { self }
+
+        func includes(_ entry: LibraryArticle) -> Bool {
+            if self == .archived { return entry.state.archived }
+            if entry.state.archived { return false }
+            switch self {
+            case .all: return true
+            case .unread: return entry.lastRead == 0 && !entry.state.completed
+            case .reading: return entry.lastRead > 0 && !entry.state.completed
+            case .completed: return entry.state.completed
+            case .favorites: return entry.state.favorite
+            case .archived, .vault: return false
+            }
+        }
+    }
+
+    enum Sort: String, CaseIterable, Identifiable {
+        case newest = "Recently saved", recent = "Recently read", title = "Title"
+        var id: Self { self }
+    }
+
+    private var visible: [LibraryArticle] {
+        library.articles.filter { entry in
+            guard filter.includes(entry), tag == nil || entry.article.tags.contains(tag ?? "") else { return false }
+            let article = entry.article
+            return search.isEmpty || [article.title, article.author, article.category, article.text,
+                                      article.url?.host ?? "", article.tags.joined(separator: " ")].contains {
+                $0.localizedStandardContains(search)
+            }
+        }.sorted { a, b in
+            switch sort {
+            case .newest: a.article.added > b.article.added
+            case .recent: a.lastRead == b.lastRead ? a.article.added > b.article.added : a.lastRead > b.lastRead
+            case .title: a.article.title.localizedStandardCompare(b.article.title) == .orderedAscending
+            }
+        }
+    }
+
+    private var vault: [LibraryAnnotation] {
+        library.annotations().filter {
+            search.isEmpty || $0.value.quote.localizedStandardContains(search) || $0.value.note.localizedStandardContains(search)
+                || library.article($0.value.articleID)?.article.title.localizedStandardContains(search) == true
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 15) {
+                Menu {
+                    Picker("Collection", selection: $filter) {
+                        ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                } label: { Label(filter == .all ? "All articles" : filter.rawValue, systemImage: "line.3.horizontal.decrease") }
+                Spacer()
+                if filter != .vault {
+                    Menu {
+                        Picker("Sort", selection: $sort) {
+                            ForEach(Sort.allCases) { Text($0.rawValue).tag($0) }
+                        }
+                        let tags = Set(library.articles.flatMap { $0.article.tags }).sorted()
+                        if !tags.isEmpty {
+                            Picker("Tag", selection: $tag) {
+                                Text("All tags").tag(nil as String?)
+                                ForEach(tags, id: \.self) { Text($0).tag(Optional($0)) }
+                            }
+                        }
+                    } label: { Label("Sort and filter tags", systemImage: "arrow.up.arrow.down").labelStyle(.iconOnly) }
+                }
+            }.padding(.horizontal, 20).padding(.vertical, 12)
+            if filter == .vault {
+                if vault.isEmpty {
+                    ContentUnavailableView("No highlights or notes", systemImage: "highlighter",
+                                           description: Text("Select text or add a note while reading."))
+                        .frame(maxHeight: .infinity)
+                } else {
+                    List(vault) { annotation in
+                        Button { open(annotation.value.articleID) } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(library.article(annotation.value.articleID)?.article.title ?? "Article").font(.headline)
+                                if !annotation.value.quote.isEmpty {
+                                    Text(annotation.value.quote).font(.system(.body, design: .serif)).lineLimit(3)
+                                }
+                                if !annotation.value.note.isEmpty { Text(annotation.value.note).foregroundStyle(.secondary).lineLimit(3) }
+                            }.padding(.vertical, 5)
+                        }.buttonStyle(.plain)
+                    }.scrollContentBackground(.hidden)
+                }
+            } else if visible.isEmpty {
+                ContentUnavailableView {
+                    Label(library.articles.isEmpty ? "Your reading library" : "No matching articles", systemImage: "books.vertical")
+                } description: {
+                    Text(library.articles.isEmpty ? "Save a link or paste an article to read offline." : "Choose another collection or adjust your search.")
+                } actions: {
+                    if library.articles.isEmpty { Button("Save Article", action: add).buttonStyle(.borderedProminent) }
+                }.frame(maxHeight: .infinity)
+            } else {
+                let times = library.statistics().articleTimes
+                List(visible) { entry in
+                    Button { open(entry.id) } label: {
+                        ArticleRow(entry: entry, seconds: times[entry.id, default: 0])
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button(entry.state.favorite ? "Remove Favorite" : "Favorite", systemImage: "star") {
+                            var state = entry.state
+                            state.favorite.toggle()
+                            library.setState(entry.id, state)
+                        }
+                        Button(entry.state.archived ? "Unarchive" : "Archive", systemImage: "archivebox") {
+                            var state = entry.state
+                            state.archived.toggle()
+                            library.setState(entry.id, state)
+                        }
+                        Button("Delete", systemImage: "trash", role: .destructive) { deleting = entry }
+                    }
+                }.listStyle(.plain).scrollContentBackground(.hidden)
+            }
+        }
+        .background(Palette.background)
+        .searchable(text: $search, prompt: "Search library")
+        .confirmationDialog("Delete this article?", isPresented: Binding(
+            get: { deleting != nil }, set: { if !$0 { deleting = nil } }
+        ), titleVisibility: .visible) {
+            Button("Delete Article", role: .destructive) { if let deleting { library.deleteArticle(deleting.id) }; deleting = nil }
+        } message: {
+            Text("The article and its annotations are deleted from synced devices. Reading history is preserved.")
+        }
+    }
+}
+
+struct ArticleRow: View {
+    let entry: LibraryArticle
+    var seconds: TimeInterval = 0
+
+    var body: some View {
+        HStack(spacing: 13) {
+            Image(systemName: entry.state.completed ? "checkmark.circle" : "doc.text")
+                .font(.system(size: 18)).foregroundStyle(Palette.lime)
+                .frame(width: 42, height: 42)
+                .background(Palette.lime.opacity(0.09), in: RoundedRectangle(cornerRadius: 11))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(entry.article.title).font(.headline).lineLimit(2)
+                Text(metadata).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 5)
+            if entry.state.favorite {
+                Image(systemName: "star.fill").foregroundStyle(Palette.lime).font(.caption).accessibilityLabel("Favorite")
+            }
+            Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+        }
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
+    }
+
+    private var metadata: String {
+        [entry.article.url?.host ?? entry.article.author, "\(entry.article.minutes) min read",
+         seconds >= 60 ? durationLabel(seconds) + " tracked" : "",
+         entry.position.fraction > 0 && !entry.state.completed ? "\(Int(entry.position.fraction * 100))%" : ""]
+            .filter { !$0.isEmpty }.joined(separator: "  ·  ")
+    }
+}
+
+struct ImportView: View {
+    let library: Library
+    let onSave: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var mode: Mode
+    @State private var link: String
+    @State private var content: String
+    @State private var title = ""
+    @State private var problem: String?
+    @State private var busy = false
+    @State private var pending: Task<Void, Never>?
+    @State private var duplicate: String?
+
+    enum Mode: String, CaseIterable { case link = "Link", text = "Text" }
+
+    init(library: Library, initial: String, onSave: @escaping (String) -> Void) {
+        self.library = library
+        self.onSave = onSave
+        let looksLikeLink = !initial.isEmpty && (try? ArticleImporter.url(initial)) != nil
+        _mode = State(initialValue: initial.isEmpty || looksLikeLink ? .link : .text)
+        _link = State(initialValue: looksLikeLink ? initial : "")
+        _content = State(initialValue: looksLikeLink ? "" : initial)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Picker("Import", selection: $mode) {
+                    ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented).disabled(busy)
+                if mode == .link {
+                    Section("Article URL") {
+                        TextField("https://example.com/article", text: $link)
+                            #if os(iOS)
+                            .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            #endif
+                            .onSubmit(save)
+                    }.disabled(busy)
+                } else {
+                    TextField("Title (optional)", text: $title)
+                    TextField("Original URL (optional)", text: $link)
+                        #if os(iOS)
+                        .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        #endif
+                    Section("Article text") {
+                        TextEditor(text: $content).frame(minHeight: 180).accessibilityLabel("Article text")
+                    }
+                }
+                if let problem {
+                    Section {
+                        Label(problem, systemImage: "exclamationmark.circle").font(.callout)
+                        if mode == .link {
+                            Button("Paste Article Text Instead") { problemReset() }
+                            if let url = try? ArticleImporter.url(link) { Link("Open Original", destination: url) }
+                        }
+                    }
+                }
+                if busy { ProgressView("Fetching article…") }
+            }.formStyle(.grouped)
+                .navigationTitle("Save Article")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(mode == .link ? "Import" : "Save", action: save)
+                            .disabled(busy || (mode == .link ? link.isEmpty : content.isEmpty))
+                            .keyboardShortcut(.defaultAction)
+                    }
+                }
+        }
+        #if os(macOS)
+        .frame(minWidth: 480, minHeight: 335)
+        #endif
+        .onDisappear { pending?.cancel() }
+        .alert("Already in your library", isPresented: Binding(
+            get: { duplicate != nil }, set: { if !$0 { duplicate = nil } }
+        )) {
+            Button("Open Article") { if let duplicate { finish(duplicate) } }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    private func problemReset() { mode = .text; problem = nil }
+
+    private func save() {
+        guard !busy else { return }
+        busy = true
+        problem = nil
+        pending = Task {
+            defer { busy = false }
+            do {
+                let entry: Article
+                if mode == .link {
+                    entry = try await ArticleImporter.fetch(ArticleImporter.url(link))
+                } else {
+                    let url = link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : try ArticleImporter.url(link)
+                    entry = try ArticleImporter.text(content, title: title, url: url)
+                }
+                try Task.checkCancellation()
+                let result = try library.add(entry)
+                if result.existing { duplicate = result.id } else { finish(result.id) }
+            } catch {
+                if !Task.isCancelled { problem = error.localizedDescription }
+            }
+        }
+    }
+
+    private func finish(_ id: String) {
+        onSave(id)
+        dismiss()
+    }
+}

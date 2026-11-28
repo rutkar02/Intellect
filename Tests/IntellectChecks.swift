@@ -1,0 +1,319 @@
+import AppKit
+import Foundation
+import WebKit
+import SwiftData
+
+struct CheckFailure: LocalizedError {
+    let label: String
+    var errorDescription: String? { label }
+}
+
+func check(_ condition: Bool, _ label: String) throws {
+    if !condition { throw CheckFailure(label: label) }
+}
+
+func close(_ lhs: Double, _ rhs: Double) -> Bool { abs(lhs - rhs) < 0.0001 }
+
+@main @MainActor
+struct IntellectChecks {
+    static func main() async throws {
+        try testStatistics()
+        try testReadingClock()
+        try await testStoreAndReplication()
+        try await testImport()
+        try await testReader()
+        print("All Intellect checks passed.")
+    }
+
+    static func testStatistics() throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let midnight = UTC("2025-01-02T00:00:00Z")
+        let spans = [
+            span("a", midnight - 90, midnight + 60),
+            span("b", midnight - 30, midnight + 120),
+            span("a", midnight - 90, midnight + 60), // A retransmission contributes no time.
+            span("a", midnight + 120, midnight + 180)
+        ]
+        let stats = Statistics(spans, categories: ["a": "Science", "b": "History"], now: midnight + 240, calendar: utc)
+        try check(close(stats.lifetime, 270) && stats.xp == 4, "Overlap, duplicate and accumulated XP")
+        try check(close(stats.today, 180) && stats.streak == 2 && stats.longestStreak == 2, "Midnight split and streak")
+        try check(close(stats.articleTimes["a", default: 0], 210), "Article overlap")
+        try check(close(stats.categoryTimes.values.reduce(0, +), 270), "Category total counts time once")
+        try check(close(stats.average, 135) && close(stats.bestDay, 180), "Records and average")
+        try check(close(stats.total(.month), 270) && close(stats.total(.year), 270), "Calendar totals")
+        try check(Statistics(spans, now: midnight + 86_400, calendar: utc).streak == 2, "Yesterday keeps streak active")
+        try check(Statistics(spans, now: midnight + 172_800, calendar: utc).streak == 0, "Missing a day ends streak")
+
+        var india = utc
+        india.timeZone = TimeZone(identifier: "Asia/Kolkata")!
+        let shifted = Statistics(spans, now: midnight + 240, calendar: india)
+        try check(shifted.streak == 1 && close(shifted.today, 270) && close(shifted.lifetime, stats.lifetime), "Time zone reassignment")
+
+        var pacific = utc
+        pacific.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        let spring = span("a", UTC("2025-03-09T08:00:00Z"), UTC("2025-03-10T07:00:00Z"))
+        let dst = Statistics([spring], now: spring.end + 1, calendar: pacific)
+        try check(dst.days.count == 1 && close(dst.bestDay, 23 * 3600), "Daylight saving day boundary")
+        let hour = Statistics([span("a", midnight, midnight + 3600)], now: midnight + 3600, calendar: utc)
+        try check(hour.xp == 60 && hour.level == 2 && hour.next?.hours == 5, "Lifetime milestone and level")
+    }
+
+    static func testReadingClock() throws {
+        let start = UTC("2025-03-09T08:00:00Z")
+        var timer = ReadingClock(articleID: "article:test")
+        timer.resume(at: start)
+        let first = timer.checkpoint(elapsed: 10, idleSeconds: 300)!
+        try check(close(first.interval.duration, 10), "First checkpoint duration")
+        timer.commit(first)
+        timer.interact(elapsed: 21)
+        let idle = timer.checkpoint(elapsed: 420, idleSeconds: 300)!
+        try check(close(idle.interval.duration, 321), "Cap at inactivity deadline")
+        try check(first.id == idle.id && first.interval.sessionID == idle.interval.sessionID, "Stable session across checkpoints")
+        try check(first.interval.start == idle.interval.start, "Checkpoint preserves the session start")
+        timer.commit(idle)
+        try check(timer.checkpoint(elapsed: 600, idleSeconds: 300) == nil, "Idle is not counted twice")
+        timer.resume(at: start + 800)
+        try check(timer.sessionID != idle.interval.sessionID, "Resuming has a new session")
+        try check(timer.checkpoint(elapsed: 0, idleSeconds: 300) == nil, "Zero length ignored")
+    }
+
+    static func testStoreAndReplication() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "intellect-tests-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let path = folder.appending(path: "library.store")
+        var first = try open(path)
+        let second = try open(folder.appending(path: "second.store"))
+        let remote = FakeTransport()
+        let connection = try makeConnection()
+        let x = URL(string: "https://twitter.com/first/status/1234?s=20&utm_source=one")!
+        let alias = URL(string: "https://x.com/second/status/1234?ref=foo")!
+        let original = Article(title: "Saved offline", text: "An article saved without a network.", url: x)
+        let saved = try first.add(original)
+        let duplicate = try first.add(Article(title: "Duplicate", text: "Different extraction", url: alias))
+        try check(saved.id == duplicate.id && duplicate.existing, "X link canonicalization and local duplicates")
+        let id = saved.id
+        first.setPosition(id, Position(block: 7, offset: 0.5, fraction: 0.28))
+        first.addAnnotation(Annotation(articleID: id, quote: "An article", note: "Worth revisiting", block: 1, start: 0, end: 10))
+        first.setState(id, ArticleState(favorite: true))
+        var prefs = Preferences()
+        prefs.goal = 25
+        first.setPreferences(prefs)
+        let start = UTC("2025-03-09T08:00:00Z")
+        try first.recordInterval(span(id, start, start + 110), id: UUID())
+        for index in 0..<9 { _ = try first.add(Article(title: "Page \(index)", text: "Unique text \(index)")) }
+
+        first = try open(path)
+        try check(first.article(id)?.article.text == original.text && first.hasPending && first.intervals.count == 1,
+                  "Disk restart preserves library, timer checkpoint and upload queue")
+        remote.dropAfterCommit = true
+        do {
+            try await Replication.run(store: first, transport: remote, connection: connection)
+            throw CheckFailure(label: "Expected disconnect after server commit")
+        } catch URLError.networkConnectionLost {}
+        try check(first.hasPending && first.cursor == 0, "Disconnection leaves unsent acknowledgements and cursor intact")
+        let revision = remote.rows[id]?.revision ?? 0
+        try await Replication.run(store: first, transport: remote, connection: connection)
+        try check(!first.hasPending && remote.rows[id]?.revision == revision, "Pushing an acknowledged-by-server batch again is idempotent")
+
+        remote.failPullAfterPage = true
+        do {
+            try await Replication.run(store: second, transport: remote, connection: connection)
+            throw CheckFailure(label: "Expected interrupted pagination")
+        } catch URLError.networkConnectionLost {}
+        try check(second.cursor > 0 && second.articles.count < first.articles.count, "First page saved before interruption")
+        try await Replication.run(store: second, transport: remote, connection: connection)
+        try check(first.articles.count == second.articles.count && second.article(id)?.position.block == 7,
+                  "Resume pages and restore position on a second device")
+        try check(second.preferences.goal == 25 && second.article(id)?.state.favorite == true &&
+                  second.annotations(for: id).first?.value.note == "Worth revisiting", "Replicate preferences, favorite and note")
+
+        try second.recordInterval(span(id, start + 60, start + 165), id: UUID())
+        try await Replication.run(store: second, transport: remote, connection: connection)
+        try await Replication.run(store: first, transport: remote, connection: connection)
+        try check(close(first.statistics().lifetime, 165) && first.statistics().xp == second.statistics().xp,
+                  "Cross-device overlapping time converges")
+
+        var modified = original
+        modified.title = "Before upload"
+        first.update(id, article: modified)
+        remote.onPush = {
+            modified.title = "Edited during upload"
+            first.update(id, article: modified)
+        }
+        try await Replication.run(store: first, transport: remote, connection: connection)
+        try check(first.hasPending && first.article(id)?.article.title == "Edited during upload", "Upload cannot clear newer local edit")
+        try await Replication.run(store: first, transport: remote, connection: connection)
+        try await Replication.run(store: second, transport: remote, connection: connection)
+        try check(second.article(id)?.article.title == "Edited during upload", "Later edit converges")
+
+        first.deleteArticle(id)
+        modified.title = "Edited while offline"
+        second.update(id, article: modified)
+        try await Replication.run(store: first, transport: remote, connection: connection)
+        try await Replication.run(store: second, transport: remote, connection: connection)
+        try check(second.article(id) == nil && second.annotations(for: id).isEmpty, "Tombstone wins even against a newer stale write")
+        try check(close(second.statistics().lifetime, 165), "Deleting an article retains reading history")
+
+        let recovered = try open(folder.appending(path: "reinstalled.store"))
+        try await Replication.run(store: recovered, transport: remote, connection: connection)
+        try check(recovered.article(id) == nil && close(recovered.statistics().lifetime, 165), "Fresh install restores history and tombstones")
+        let reimported = try recovered.add(original)
+        try check(!reimported.existing && reimported.id != id, "Intentional re-import creates a new copy")
+        do {
+            try first.bind(account: "another account")
+            throw CheckFailure(label: "Unexpected reassociation")
+        } catch SyncError.differentAccount {}
+    }
+
+    static func testImport() async throws {
+        let article = try ArticleImporter.text("  First line\n\nMain text. ", title: "", url: nil)
+        try check(article.title == "First line" && article.text.hasSuffix("Main text."), "Pasted text title and body")
+        let parsed = try await HTMLExtractor().parse("""
+          <html><head><meta property="og:title" content="An article"><meta name="author" content="A Writer">
+          <meta property="og:image" content="/cover.jpg"><script>alert('never executes')</script></head>
+          <body><nav>Menu to somewhere</nav><article><h1>An article</h1>
+          <p>This is some example prose that can be saved for the reader without preserving irrelevant navigation content.</p>
+          <p>A second paragraph makes the structure visible in the stored article.</p></article></body></html>
+          """, social: false)
+        try check(parsed["title"] as? String == "An article" && parsed["author"] as? String == "A Writer" &&
+                  parsed["cover"] as? String == "/cover.jpg", "HTML metadata extracted")
+        let text = parsed["text"] as? String ?? ""
+        try check(text.contains("A second paragraph") && !text.contains("Menu") && !text.contains("never executes"), "Page chrome and scripts are removed")
+        let limited = try await HTMLExtractor().parse("""
+          <script type="application/ld+json">{"@graph":[{"isAccessibleForFree":false}]}</script>
+          <article><p>A paid article body.</p></article>
+          """, social: false)
+        try check(limited["limited"] as? Bool == true, "Declared paywall respected")
+        let social = try await HTMLExtractor().parse("<title>Sign in to continue</title>", social: true)
+        try check(social["limited"] as? Bool == true, "X login wall falls back to paste")
+    }
+
+    static func testReader() async throws {
+        let schema = Schema([StoredRecord.self])
+        let config = ModelConfiguration("Reader test", schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        let library = try Library(container: ModelContainer(for: schema, configurations: config),
+                                  deviceID: UUID().uuidString.lowercased())
+        let article = Article(title: "Offline reader test", text: (1...22).map {
+            "Paragraph \($0) · Readable words saved as local content. " + String(repeating: "Testing scroll position. ", count: 15)
+        }.joined(separator: "\n\n") + "\n\n<script>window.hostile = true</script>")
+        let saved = try library.add(article)
+        let restore = Position(block: 8, offset: 0.25, fraction: 0.4, character: 100)
+        library.setPosition(saved.id, restore)
+        library.addAnnotation(Annotation(articleID: saved.id, quote: "Paragraph 8", note: "", block: 8, start: 0, end: 11))
+        let tracker = ReadingTracker(articleID: saved.id, library: library)
+        var ready = false
+        var positions: [Position] = []
+        let host = ReaderWeb(entry: library.article(saved.id)!, preferences: library.preferences,
+                             annotations: library.annotations(for: saved.id), ready: {
+            ready = $0
+            tracker.setReady($0)
+        }, position: { positions.append($0) }, selection: { _ in }, interaction: { tracker.interact() })
+        let coordinator = host.makeCoordinator()
+        let web = host.makeWeb(coordinator)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 500),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = web
+        window.center()
+        window.alphaValue = 0.01
+        window.orderFrontRegardless()
+        host.update(web, coordinator: coordinator)
+        defer {
+            tracker.setVisible(false)
+            ReaderWeb.dismantle(web)
+            window.orderOut(nil)
+        }
+        for _ in 0..<40 {
+            if ready { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try check(ready, "Reader becomes ready after WebKit renders offline content")
+        let render = try await web.callAsyncJavaScript("""
+            return { title: document.querySelector('h1')?.textContent, marker: document.querySelector('mark')?.textContent,
+                     escaped: document.querySelector('main').textContent.includes('<script>'), y: scrollY,
+                     target: document.getElementById('b8').offsetTop };
+            """, arguments: [:], in: nil, contentWorld: .defaultClient) as? [String: Any]
+        try check(render?["title"] as? String == article.title && render?["marker"] as? String == "Paragraph 8" &&
+                  render?["escaped"] as? Bool == true, "Reader renders escaped article and a saved highlight")
+        let y = render?["y"] as? Double ?? 0
+        let target = render?["target"] as? Double ?? .infinity
+        try check(y >= target - 20 && y < target + 260, "Reader restores a saved position inside the expected paragraph")
+        try await Task.sleep(for: .milliseconds(250))
+        let movement = try await web.callAsyncJavaScript("""
+            const before = scrollY;
+            window.scrollBy(0, 500);
+            window.dispatchEvent(new Event('scroll'));
+            return scrollY - before;
+            """, arguments: [:], in: nil, contentWorld: .defaultClient)
+        try check((movement as? Double ?? 0) > 300, "Reader scrolls through offline content")
+        for _ in 0..<20 {
+            if !positions.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try check(positions.last?.character != nil && (positions.last?.block ?? 0) >= 8, "Scroll bridge returns a portable text anchor")
+
+        tracker.setVisible(true)
+        try await Task.sleep(for: .milliseconds(710))
+        tracker.setVisible(false)
+        let first = library.statistics().lifetime
+        try check(first >= 0.65 && first < 1.6, "Foreground elapsed time is persisted on pause")
+        try await Task.sleep(for: .milliseconds(170))
+        tracker.tick()
+        try check(close(library.statistics().lifetime, first), "Reader accrues no time while inactive")
+        tracker.setVisible(true)
+        try await Task.sleep(for: .milliseconds(210))
+        tracker.setVisible(false)
+        try check(library.intervals.count == 2 && library.statistics().lifetime >= first + 0.17, "Focus regain resumes with a distinct session")
+    }
+
+    private static func open(_ path: URL) throws -> Library {
+        let schema = Schema([StoredRecord.self])
+        let config = ModelConfiguration("Test", schema: schema, url: path, cloudKitDatabase: .none)
+        return try Library(container: ModelContainer(for: schema, configurations: config), deviceID: UUID().uuidString.lowercased())
+    }
+
+    private static func span(_ id: String, _ start: Date, _ end: Date) -> ReadingInterval {
+        ReadingInterval(articleID: id, sessionID: UUID(), start: start, end: end)
+    }
+
+    private static func UTC(_ value: String) -> Date { ISO8601DateFormatter().date(from: value)! }
+
+    private static func makeConnection() throws -> Connection {
+        Connection(project: try Project(url: "https://intellect-tests.supabase.co", key: "sb_publishable_test_key"),
+                   auth: Auth(access_token: "test-token", refresh_token: "refresh-token", expires_at: nil,
+                              user: Auth.User(id: "00000000-0000-0000-0000-000000000001")))
+    }
+}
+
+@MainActor final class FakeTransport: SyncTransport {
+    var rows: [String: RemoteRow] = [:]
+    var revision: Int64 = 0
+    var dropAfterCommit = false
+    var failPullAfterPage = false
+    var onPush: (() -> Void)?
+
+    func push(_ records: [Record], connection: Connection) async throws {
+        for record in records {
+            if let prior = rows[record.key], !record.wins(over: prior.record) { continue }
+            revision += 1
+            rows[record.key] = RemoteRow(revision: revision, record: record)
+        }
+        if let action = onPush {
+            onPush = nil
+            action()
+        }
+        if dropAfterCommit {
+            dropAfterCommit = false
+            throw URLError(.networkConnectionLost)
+        }
+    }
+
+    func pull(after cursor: Int64, limit: Int, connection: Connection) async throws -> [RemoteRow] {
+        if failPullAfterPage && cursor != 0 {
+            failPullAfterPage = false
+            throw URLError(.networkConnectionLost)
+        }
+        return Array(rows.values.filter { $0.revision > cursor }.sorted { $0.revision < $1.revision }.prefix(limit))
+    }
+}
