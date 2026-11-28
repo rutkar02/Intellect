@@ -233,7 +233,8 @@ struct ImportView: View {
     @State private var mode: Mode
     @State private var link: String
     @State private var content: String
-    @State private var title = ""
+    @State private var fallbackSource: URL?
+    @FocusState private var focusedMode: Mode?
     @State private var problem: String?
     @State private var busy = false
     @State private var pending: Task<Void, Never>?
@@ -258,27 +259,27 @@ struct ImportView: View {
                 }.pickerStyle(.segmented).disabled(busy)
                 if mode == .link {
                     Section("Article URL") {
-                        TextField("https://example.com/article", text: $link)
+                        TextField("", text: $link)
+                            .accessibilityLabel("Article URL")
+                            .focused($focusedMode, equals: .link)
                             #if os(iOS)
                             .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                             #endif
                             .onSubmit(save)
                     }.disabled(busy)
                 } else {
-                    TextField("Title (optional)", text: $title)
-                    TextField("Original URL (optional)", text: $link)
-                        #if os(iOS)
-                        .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        #endif
                     Section("Article text") {
-                        TextEditor(text: $content).frame(minHeight: 180).accessibilityLabel("Article text")
+                        TextEditor(text: $content)
+                            .frame(minHeight: 180)
+                            .accessibilityLabel("Article text")
+                            .focused($focusedMode, equals: .text)
                     }
                 }
                 if let problem {
                     Section {
                         Label(problem, systemImage: "exclamationmark.circle").font(.callout)
                         if mode == .link {
-                            Button("Paste Article Text Instead") { problemReset() }
+                            Button("Paste Article Text Instead") { switchToTextFallback() }
                             if let url = try? ArticleImporter.url(link) { Link("Open Original", destination: url) }
                         }
                     }
@@ -290,7 +291,7 @@ struct ImportView: View {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                     ToolbarItem(placement: .confirmationAction) {
                         Button(mode == .link ? "Import" : "Save", action: save)
-                            .disabled(busy || (mode == .link ? link.isEmpty : content.isEmpty))
+                            .disabled(!canSave)
                             .keyboardShortcut(.defaultAction)
                     }
                 }
@@ -298,6 +299,10 @@ struct ImportView: View {
         #if os(macOS)
         .frame(minWidth: 480, minHeight: 335)
         #endif
+        .onChange(of: mode, initial: true) { _, mode in
+            if mode == .link { fallbackSource = nil }
+            focusedMode = mode
+        }
         .onDisappear { pending?.cancel() }
         .alert("Already in your library", isPresented: Binding(
             get: { duplicate != nil }, set: { if !$0 { duplicate = nil } }
@@ -309,10 +314,19 @@ struct ImportView: View {
         }
     }
 
-    private func problemReset() { mode = .text; problem = nil }
+    private var canSave: Bool {
+        let value = mode == .link ? link : content
+        return !busy && !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func switchToTextFallback() {
+        fallbackSource = try? ArticleImporter.url(link)
+        mode = .text
+        problem = nil
+    }
 
     private func save() {
-        guard !busy else { return }
+        guard canSave else { return }
         busy = true
         problem = nil
         pending = Task {
@@ -327,8 +341,7 @@ struct ImportView: View {
                     }
                     entry = try await ArticleImporter.fetch(url)
                 } else {
-                    let url = link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : try ArticleImporter.url(link)
-                    entry = try ArticleImporter.text(content, title: title, url: url)
+                    entry = try ArticleImporter.text(content, title: "", url: fallbackSource)
                 }
                 try Task.checkCancellation()
                 let result = try library.add(entry)

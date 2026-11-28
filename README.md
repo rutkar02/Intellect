@@ -24,7 +24,7 @@ The first sync merges anything already saved and downloads the other device’s 
 
 ## Import and read
 
-- Copy a link in X, Safari, or a newsletter. In Intellect use **+ → Import from Clipboard**, or paste into **Save Article**. On Mac, **⇧⌘V** imports the clipboard and **⌘N** opens Save Article.
+- Copy a link in X, Safari, or a newsletter. In Intellect, click **+** to open **Save Article** and paste the link. On Mac, **⇧⌘V** opens the form with the clipboard contents and **⌘N** opens an empty form.
 - Public X and Twitter post links use [Xtracticle’s API](https://xtracticle.com/mcp-server) for articles, posts, and threads. Intellect sends the numeric post ID to Xtracticle. Reopen an older X entry whose body only contains labels such as “Article” and “Conversation” to repair it in place. For restricted links and unavailable sources, open the original and paste text you can access. Other sites use public HTML.
 - To add Intellect to the iPhone Share Sheet, create a shortcut named **Save to Intellect** with one action, **Review Intellect Import**. In its details, enable **Show in Share Sheet**, choose **URLs** and **Text** as accepted inputs, and set the action’s input to **Shortcut Input**. The shortcut opens Intellect with the shared content prefilled for review. [Apple’s Share Sheet shortcut guide](https://support.apple.com/guide/shortcuts/launch-a-shortcut-from-another-app-apd163eb9f95/ios)
 - Scroll or tap to reset the inactivity timer. Change its threshold or the daily goal in Settings. On Mac, **⌘[** leaves the reader, **⇧⌘Return** toggles completion and **⌃⌘F** toggles full screen.

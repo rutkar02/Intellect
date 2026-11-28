@@ -199,12 +199,8 @@ struct RootView: View {
 
     @ToolbarContentBuilder private var homeToolbar: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
-            Menu {
-                Button("Save Article…", systemImage: "plus") { sheet = .save }
-                Button("Import from Clipboard", systemImage: "clipboard") { sheet = .paste }
-            } label: {
-                Label("Save Article", systemImage: "plus")
-            }.accessibilityLabel("Save article")
+            Button("Save Article", systemImage: "plus") { sheet = .save }
+                .labelStyle(.iconOnly)
         }
         #if os(iOS)
         ToolbarItem(placement: .topBarLeading) {
