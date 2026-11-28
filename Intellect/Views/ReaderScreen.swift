@@ -17,10 +17,9 @@ final class ReaderControls {
     var annotationDraft = ""
     var noteDraft: ReaderSelection?
 
-    func compose() {
+    func prepareNote(from selection: ReaderSelection?) {
         noteDraft = selection
         annotationDraft = ""
-        sheet = .note
     }
 
     func addNote(to id: String, in library: Library, selection: ReaderSelection?, text: String) {
@@ -45,6 +44,8 @@ struct ReaderScreen: View {
     @State private var shown = false
     @State private var repairAttempt = 0
     @State private var repairError: String?
+    @State private var pendingSheet: ReaderControls.Sheet?
+    @State private var settingsSelection: ReaderSelection?
 
     init(entry: LibraryArticle, library: Library, covered: Bool, controls: ReaderControls, close: @escaping () -> Void) {
         self.entry = entry
@@ -62,12 +63,6 @@ struct ReaderScreen: View {
                 if entry.article.needsImportRepair {
                     incompleteImport
                 } else {
-                    #if os(iOS)
-                    ProgressView(value: entry.state.completed ? 1 : position.fraction)
-                        .progressViewStyle(.linear).tint(Palette.accent).labelsHidden()
-                        .accessibilityLabel("Reading progress")
-                        .accessibilityValue("\(Int((entry.state.completed ? 1 : position.fraction) * 100)) percent")
-                    #endif
                     ReaderWeb(entry: entry, preferences: library.preferences, annotations: library.annotations(for: entry.id)) {
                         tracker.setReady($0)
                     } position: {
@@ -78,9 +73,6 @@ struct ReaderScreen: View {
                     } interaction: {
                         tracker.interact()
                     }
-                    #if os(iOS)
-                    readingBar
-                    #endif
                 }
             }
             .navigationTitle(entry.article.title)
@@ -88,9 +80,17 @@ struct ReaderScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar { toolbar }
-            .sheet(item: $controls.sheet) { item in
+            .sheet(item: $controls.sheet, onDismiss: presentPendingSheet) { item in
                 switch item {
-                case .appearance: AppearanceView(library: library)
+                case .appearance:
+                    AppearanceView(library: library) {
+                        #if os(iOS)
+                        ArticleActions(entry: entry, library: library, controls: controls, selection: settingsSelection) { next in
+                            pendingSheet = next
+                            controls.sheet = nil
+                        }
+                        #endif
+                    }
                 case .edit: EditorView(entry: entry, library: library)
                 case .annotations: NotesView(library: library, articleID: entry.id)
                 case .note:
@@ -162,36 +162,6 @@ struct ReaderScreen: View {
         )
     }
 
-    #if os(iOS)
-    private var readingBar: some View {
-        HStack {
-            if tracker.idle {
-                Button("Resume tracking", systemImage: "play.circle") { tracker.interact() }
-                    .buttonStyle(.plain).foregroundStyle(Palette.accent)
-            } else {
-                Label(durationLabel(library.statistics().articleTimes[entry.id, default: 0], showSeconds: true) + " tracked", systemImage: "clock")
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            if let selection = controls.selection {
-                Button("Highlight", systemImage: "highlighter") {
-                    controls.addNote(to: entry.id, in: library, selection: selection, text: "")
-                }
-                    .buttonStyle(.borderless)
-            }
-            Button("Add Note", systemImage: "note.text.badge.plus", action: controls.compose)
-                .labelStyle(.iconOnly).buttonStyle(.borderless)
-            Button(entry.state.completed ? "Completed" : "Mark Complete",
-                   systemImage: entry.state.completed ? "checkmark.circle.fill" : "checkmark.circle") {
-                changeState { $0.completed.toggle() }
-            }.buttonStyle(.borderless)
-        }
-        .font(.caption)
-        .padding(.vertical, 9).padding(.horizontal, 14)
-        .background(Palette.surface)
-    }
-    #endif
-
     private var incompleteImport: some View {
         Group {
             if let repairError {
@@ -222,10 +192,10 @@ struct ReaderScreen: View {
         }
     }
 
-    private func changeState(_ modify: (inout ArticleState) -> Void) {
-        var state = library.article(entry.id)?.state ?? entry.state
-        modify(&state)
-        library.setState(entry.id, state)
+    private func presentPendingSheet() {
+        guard let pendingSheet else { return }
+        self.pendingSheet = nil
+        controls.sheet = pendingSheet
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
@@ -236,19 +206,11 @@ struct ReaderScreen: View {
         }
         #endif
         ToolbarItem(placement: .primaryAction) {
-            Button("Reading Appearance", systemImage: "textformat.size") { controls.sheet = .appearance }
+            Button("Reading Settings", systemImage: "textformat.size") {
+                settingsSelection = controls.selection
+                controls.sheet = .appearance
+            }.labelStyle(.iconOnly)
         }
-        #if os(iOS)
-        ToolbarItem(placement: .secondaryAction) {
-            Button(entry.state.favorite ? "Remove Favorite" : "Favorite",
-                   systemImage: entry.state.favorite ? "star.fill" : "star") { changeState { $0.favorite.toggle() } }
-            Button("Highlights & Notes", systemImage: "highlighter") { controls.sheet = .annotations }
-            Button("Edit Article", systemImage: "square.and.pencil") { controls.sheet = .edit }
-            if let url = entry.article.url {
-                Link(destination: url) { Label("Open Original", systemImage: "arrow.up.right.square") }
-            }
-        }
-        #endif
     }
 
     @ViewBuilder private func observers<V: View>(_ view: V) -> some View {
@@ -289,11 +251,12 @@ struct ReaderScreen: View {
     }
 }
 
-#if os(macOS)
-struct ArticleSidebarActions: View {
+struct ArticleActions: View {
     let entry: LibraryArticle
     let library: Library
     let controls: ReaderControls
+    let selection: ReaderSelection?
+    let openSheet: (ReaderControls.Sheet) -> Void
 
     var body: some View {
         Section("Article Actions") {
@@ -301,28 +264,38 @@ struct ArticleSidebarActions: View {
                    systemImage: entry.state.favorite ? "star.fill" : "star") {
                 changeState { $0.favorite.toggle() }
             }
-            Button("Highlights & Notes", systemImage: "highlighter") { controls.sheet = .annotations }
-            Button("Edit Article", systemImage: "square.and.pencil") { controls.sheet = .edit }
+            Button("Highlights & Notes", systemImage: "highlighter") { openSheet(.annotations) }
+            Button("Edit Article", systemImage: "square.and.pencil") { openSheet(.edit) }
             if let url = entry.article.url {
                 Link(destination: url) { Label("Open Original", systemImage: "arrow.up.right.square") }
             }
             if !entry.article.needsImportRepair {
-                if let selection = controls.selection {
+                if let selection {
                     Button("Highlight", systemImage: "highlighter") {
                         controls.addNote(to: entry.id, in: library, selection: selection, text: "")
                     }
                 }
-                Button("Add Note", systemImage: "note.text.badge.plus", action: controls.compose)
+                Button("Add Note", systemImage: "note.text.badge.plus") {
+                    controls.prepareNote(from: selection)
+                    openSheet(.note)
+                }
                 Button(entry.state.completed ? "Mark Incomplete" : "Mark Complete",
                        systemImage: entry.state.completed ? "checkmark.circle.fill" : "checkmark.circle") {
                     changeState { $0.completed.toggle() }
-                }.keyboardShortcut(.return, modifiers: [.command, .shift])
+                }
+                #if os(macOS)
+                .keyboardShortcut(.return, modifiers: [.command, .shift])
+                #endif
             }
+            #if os(macOS)
             Button("Toggle Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") {
                 NSApp.keyWindow?.toggleFullScreen(nil)
             }.keyboardShortcut("f", modifiers: [.command, .control])
+            #endif
         }
+        #if os(macOS)
         .buttonStyle(.plain)
+        #endif
     }
 
     private func changeState(_ modify: (inout ArticleState) -> Void) {
@@ -331,7 +304,6 @@ struct ArticleSidebarActions: View {
         library.setState(entry.id, state)
     }
 }
-#endif
 
 struct EditorView: View {
     let entry: LibraryArticle

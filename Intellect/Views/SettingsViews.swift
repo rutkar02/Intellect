@@ -93,14 +93,18 @@ struct SettingsView: View {
     }
 }
 
-struct AppearanceView: View {
+struct AppearanceView<Actions: View>: View {
     let library: Library
+    @ViewBuilder let actions: Actions
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            Form { AppearanceControls(library: library) }.formStyle(.grouped)
-                .navigationTitle("Reading Appearance")
+            Form {
+                actions
+                AppearanceControls(library: library)
+            }.formStyle(.grouped)
+                .navigationTitle("Reading Settings")
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         #if os(macOS)

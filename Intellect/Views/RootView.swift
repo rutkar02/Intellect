@@ -155,7 +155,9 @@ struct RootView: View {
                         Label(item.rawValue, systemImage: item.icon).tag(item)
                     }
                     if let articleID, let entry = library.article(articleID) {
-                        ArticleSidebarActions(entry: entry, library: library, controls: readerControls)
+                        ArticleActions(entry: entry, library: library, controls: readerControls, selection: readerControls.selection) {
+                            readerControls.sheet = $0
+                        }
                     }
                 }.listStyle(.sidebar).scrollContentBackground(.hidden)
                 Button { sheet = .settings } label: {
