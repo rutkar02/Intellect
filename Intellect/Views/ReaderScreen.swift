@@ -24,12 +24,6 @@ struct ReaderScreen: View {
     @State private var repairAttempt = 0
     @State private var repairError: String?
 
-    #if os(macOS)
-    @AppStorage("showsReadingBar") private var showsReadingBar = true
-    #else
-    private let showsReadingBar = true
-    #endif
-
     enum Sheet: String, Identifiable {
         case appearance, edit, annotations, note
         var id: Self { self }
@@ -66,7 +60,9 @@ struct ReaderScreen: View {
                     } interaction: {
                         tracker.interact()
                     }
-                    if showsReadingBar { readingBar }
+                    #if os(iOS)
+                    readingBar
+                    #endif
                 }
             }
             .navigationTitle(entry.article.title)
@@ -145,6 +141,7 @@ struct ReaderScreen: View {
         )
     }
 
+    #if os(iOS)
     private var readingBar: some View {
         HStack {
             if tracker.idle {
@@ -165,14 +162,12 @@ struct ReaderScreen: View {
                    systemImage: entry.state.completed ? "checkmark.circle.fill" : "checkmark.circle") {
                 changeState { $0.completed.toggle() }
             }.buttonStyle(.borderless)
-                #if os(macOS)
-                .keyboardShortcut(.return, modifiers: [.command, .shift])
-                #endif
         }
         .font(.caption)
         .padding(.vertical, 9).padding(.horizontal, 14)
         .background(Palette.surface)
     }
+    #endif
 
     private var incompleteImport: some View {
         Group {
@@ -233,20 +228,37 @@ struct ReaderScreen: View {
             Button("Reading Appearance", systemImage: "textformat.size") { sheet = .appearance }
         }
         ToolbarItem(placement: .secondaryAction) {
-            Button(entry.state.favorite ? "Remove Favorite" : "Favorite",
-                   systemImage: entry.state.favorite ? "star.fill" : "star") { changeState { $0.favorite.toggle() } }
-            Button("Highlights & Notes", systemImage: "highlighter") { sheet = .annotations }
-            Button("Edit Article", systemImage: "square.and.pencil") { sheet = .edit }
-            if let url = entry.article.url { Link(destination: url) { Label("Open Original", systemImage: "arrow.up.right.square") } }
             #if os(macOS)
-            Button(showsReadingBar ? "Hide Reading Bar" : "Show Reading Bar", systemImage: "rectangle.bottomthird.inset.filled") {
-                showsReadingBar.toggle()
-            }.keyboardShortcut("b", modifiers: [.command, .option])
-            Button("Toggle Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") {
-                NSApp.keyWindow?.toggleFullScreen(nil)
-            }.keyboardShortcut("f", modifiers: [.command, .control])
+            Menu("Article Actions", systemImage: "ellipsis.circle") {
+                articleActions
+            }
+            #else
+            articleActions
             #endif
         }
+    }
+
+    @ViewBuilder private var articleActions: some View {
+        Button(entry.state.favorite ? "Remove Favorite" : "Favorite",
+               systemImage: entry.state.favorite ? "star.fill" : "star") { changeState { $0.favorite.toggle() } }
+        Button("Highlights & Notes", systemImage: "highlighter") { sheet = .annotations }
+        Button("Edit Article", systemImage: "square.and.pencil") { sheet = .edit }
+        if let url = entry.article.url { Link(destination: url) { Label("Open Original", systemImage: "arrow.up.right.square") } }
+        #if os(macOS)
+        if !entry.article.needsImportRepair {
+            if let selection {
+                Button("Highlight", systemImage: "highlighter") { addNote(selection, text: "") }
+            }
+            Button("Add Note", systemImage: "note.text.badge.plus") { compose(selection) }
+            Button(entry.state.completed ? "Mark Incomplete" : "Mark Complete",
+                   systemImage: entry.state.completed ? "checkmark.circle.fill" : "checkmark.circle") {
+                changeState { $0.completed.toggle() }
+            }.keyboardShortcut(.return, modifiers: [.command, .shift])
+        }
+        Button("Toggle Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") {
+            NSApp.keyWindow?.toggleFullScreen(nil)
+        }.keyboardShortcut("f", modifiers: [.command, .control])
+        #endif
     }
 
     @ViewBuilder private func observers<V: View>(_ view: V) -> some View {
