@@ -261,6 +261,7 @@ struct ReaderScreen: View {
                 tracker.setVisible(false)
                 savePosition()
             }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in suspend() }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 windowActive = NSApp.keyWindow != nil
             }

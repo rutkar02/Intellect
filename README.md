@@ -39,6 +39,10 @@ The first sync merges anything already saved and downloads the other device’s 
 - Sync sends stable record IDs, serializes each account’s writes before assigning server revisions, and pages strictly by revision. Local acknowledgement and cursor changes are durable. The record types for content, position, annotation, and article state sync independently. Simultaneous edits to the same record resolve by logical timestamp and device ID. Delete tombstones take precedence over stale edits. A deliberate re-import can create a new copy. Reading intervals stay in history when an article is deleted.
 - Statistics, XP, and rewards come from the union of reading intervals. Simultaneous reading is counted once in aggregate totals. Category totals assign overlapping time to the interval that started first. Day boundaries use the viewing device’s current calendar and time zone, so daily buckets can differ between devices in different zones. A streak day requires at least one minute.
 
+## Refresh the Mac app after an edit
+
+Run `Scripts/run-mac.sh` from the project folder. It builds Intellect, requests a normal quit only after a successful build, and opens the updated app. Intellect restores the last tab and open article on Mac. Save any open note or article edits before refreshing.
+
 ## Development checks
 
 ```sh

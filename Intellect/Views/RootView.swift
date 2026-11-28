@@ -40,8 +40,13 @@ struct RootView: View {
     let library: Library
     @Environment(\.scenePhase) private var phase
     @State private var sync: SyncController
+    #if os(macOS)
+    @AppStorage("macLastSection") private var section: AppSection = .today
+    @AppStorage("macLastArticle") private var articleID: String?
+    #else
     @State private var section: AppSection = .today
     @State private var articleID: String?
+    #endif
     @State private var readerControls = ReaderControls()
     @State private var sheet: Sheet?
     @State private var milestonePulse = 0
