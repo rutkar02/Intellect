@@ -46,6 +46,9 @@ struct ReaderScreen: View {
     @State private var repairError: String?
     @State private var pendingSheet: ReaderControls.Sheet?
     @State private var settingsSelection: ReaderSelection?
+    #if os(iOS)
+    @State private var isFullScreen = false
+    #endif
 
     init(entry: LibraryArticle, library: Library, covered: Bool, controls: ReaderControls, close: @escaping () -> Void) {
         self.entry = entry
@@ -72,12 +75,24 @@ struct ReaderScreen: View {
                         controls.selection = $0
                     } interaction: {
                         tracker.interact()
+                    } readingTap: {
+                        #if os(iOS)
+                        toggleFullScreen()
+                        #endif
                     }
+                    #if os(iOS)
+                    .accessibilityAction(named: Text(isFullScreen ? "Show reading controls" : "Enter full-screen reading")) {
+                        toggleFullScreen()
+                    }
+                    #endif
                 }
             }
             .navigationTitle(entry.article.title)
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar(isFullScreen ? .hidden : .automatic, for: .navigationBar)
+            .statusBarHidden(isFullScreen)
+            .persistentSystemOverlays(isFullScreen ? .hidden : .automatic)
             #endif
             .toolbar { toolbar }
             .sheet(item: $controls.sheet, onDismiss: presentPendingSheet) { item in
@@ -161,6 +176,13 @@ struct ReaderScreen: View {
             }
         )
     }
+
+    #if os(iOS)
+    private func toggleFullScreen() {
+        guard !covered, controls.sheet == nil else { return }
+        isFullScreen.toggle()
+    }
+    #endif
 
     private var incompleteImport: some View {
         Group {

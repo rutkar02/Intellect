@@ -14,6 +14,7 @@ struct ReaderWeb {
     let position: (Position) -> Void
     let selection: (ReaderSelection?) -> Void
     let interaction: () -> Void
+    var readingTap: (() -> Void)? = nil
 
     @MainActor func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -144,6 +145,8 @@ struct ReaderWeb {
                 parent.interaction()
             case "activity":
                 parent.interaction()
+            case "readingTap":
+                parent.readingTap?()
             case "selection":
                 let quote = data["quote"] as? String ?? ""
                 let spans = (data["spans"] as? [[String: Any]] ?? []).compactMap { value -> HighlightSpan? in
@@ -320,6 +323,34 @@ struct ReaderWeb {
         bridge.postMessage({type:'selection', quote, spans});
       };
       addEventListener('pointerdown', activity);
+      // Only a short, stationary single touch toggles the reader controls.
+      let touch = null, tapTimer = null;
+      addEventListener('pointerdown', event => {
+        if (event.pointerType !== 'touch') return;
+        const previousTap = tapTimer !== null;
+        clearTimeout(tapTimer);
+        tapTimer = null;
+        touch = null;
+        if (!enabled || previousTap || !event.isPrimary || getSelection()?.isCollapsed === false ||
+            event.target.closest?.('a,button,input,textarea,select,[role=button]')) return;
+        touch = { id: event.pointerId, x: event.clientX, y: event.clientY, time: performance.now() };
+      }, {passive:true});
+      addEventListener('pointermove', event => {
+        if (touch?.id === event.pointerId && Math.hypot(event.clientX - touch.x, event.clientY - touch.y) > 10) {
+          touch = null;
+        }
+      }, {passive:true});
+      addEventListener('pointercancel', () => { touch = null; }, {passive:true});
+      addEventListener('pointerup', event => {
+        if (touch?.id !== event.pointerId) return;
+        const tap = touch;
+        touch = null;
+        if (performance.now() - tap.time > 360 || Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > 10) return;
+        tapTimer = setTimeout(() => {
+          tapTimer = null;
+          if (getSelection()?.isCollapsed !== false) bridge.postMessage({type:'readingTap'});
+        }, 280);
+      }, {passive:true});
       addEventListener('wheel', activity, {passive:true});
       addEventListener('keydown', activity);
       document.addEventListener('selectionchange', notifySelection);

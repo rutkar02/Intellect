@@ -341,11 +341,13 @@ struct IntellectChecks {
         var ready = false
         var positions: [Position] = []
         var selection: ReaderSelection?
+        var readingTaps = 0
         let host = ReaderWeb(entry: library.article(saved.id)!, preferences: library.preferences,
                              annotations: library.annotations(for: saved.id), ready: {
             ready = $0
             tracker.setReady($0)
-        }, position: { positions.append($0) }, selection: { selection = $0 }, interaction: { tracker.interact() })
+        }, position: { positions.append($0) }, selection: { selection = $0 }, interaction: { tracker.interact() },
+           readingTap: { readingTaps += 1 })
         let coordinator = host.makeCoordinator()
         let web = host.makeWeb(coordinator)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 500),
@@ -413,6 +415,32 @@ struct IntellectChecks {
             try await Task.sleep(for: .milliseconds(100))
         }
         try check(selection?.spans.map(\.block) == [8, 9], "A multi-paragraph selection produces one anchor per paragraph")
+
+        _ = try await web.callAsyncJavaScript("""
+            window.testTouch = (type, id, x = 40) => document.body.dispatchEvent(new PointerEvent(type, {
+                bubbles: true, pointerType: 'touch', pointerId: id, isPrimary: true, clientX: x, clientY: 40
+            }));
+            testTouch('pointerdown', 1); testTouch('pointerup', 1);
+            """, arguments: [:], in: nil, contentWorld: .defaultClient)
+        try await Task.sleep(for: .milliseconds(400))
+        try check(readingTaps == 0, "Tapping while text is selected leaves the reader controls alone")
+        _ = try await web.callAsyncJavaScript("""
+            getSelection().removeAllRanges();
+            testTouch('pointerdown', 2); testTouch('pointermove', 2, 65); testTouch('pointerup', 2, 65);
+            testTouch('pointerdown', 3); testTouch('pointerup', 3);
+            testTouch('pointerdown', 4); testTouch('pointerup', 4);
+            """, arguments: [:], in: nil, contentWorld: .defaultClient)
+        try await Task.sleep(for: .milliseconds(400))
+        try check(readingTaps == 0, "Drag and double tap do not toggle full-screen reading")
+        _ = try await web.callAsyncJavaScript(
+            "testTouch('pointerdown', 5); testTouch('pointerup', 5);",
+            arguments: [:], in: nil, contentWorld: .defaultClient
+        )
+        for _ in 0..<12 {
+            if readingTaps > 0 { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try check(readingTaps == 1, "A single tap toggles the reader controls once")
 
         tracker.setVisible(true)
         try await Task.sleep(for: .milliseconds(710))
