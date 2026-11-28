@@ -5,6 +5,31 @@ import AppKit
 import UIKit
 #endif
 
+@MainActor @Observable
+final class ReaderControls {
+    enum Sheet: String, Identifiable {
+        case appearance, edit, annotations, note
+        var id: Self { self }
+    }
+
+    var selection: ReaderSelection?
+    var sheet: Sheet?
+    var annotationDraft = ""
+    var noteDraft: ReaderSelection?
+
+    func compose() {
+        noteDraft = selection
+        annotationDraft = ""
+        sheet = .note
+    }
+
+    func addNote(to id: String, in library: Library, selection: ReaderSelection?, text: String) {
+        library.addAnnotation(Annotation(articleID: id, quote: selection?.quote ?? "",
+                                         note: String(text.prefix(40_000)), spans: selection?.spans))
+        self.selection = nil
+    }
+}
+
 struct ReaderScreen: View {
     let entry: LibraryArticle
     let library: Library
@@ -14,25 +39,18 @@ struct ReaderScreen: View {
     @State private var tracker: ReadingTracker
     @State private var position: Position
     @State private var positionDirty = false
-    @State private var selection: ReaderSelection?
-    @State private var sheet: Sheet?
+    @Bindable var controls: ReaderControls
     @State private var windowActive = true
     @State private var deviceAwake = true
     @State private var shown = false
-    @State private var annotationDraft = ""
-    @State private var noteDraft: ReaderSelection?
     @State private var repairAttempt = 0
     @State private var repairError: String?
 
-    enum Sheet: String, Identifiable {
-        case appearance, edit, annotations, note
-        var id: Self { self }
-    }
-
-    init(entry: LibraryArticle, library: Library, covered: Bool, close: @escaping () -> Void) {
+    init(entry: LibraryArticle, library: Library, covered: Bool, controls: ReaderControls, close: @escaping () -> Void) {
         self.entry = entry
         self.library = library
         self.covered = covered
+        self.controls = controls
         self.close = close
         _tracker = State(initialValue: ReadingTracker(articleID: entry.id, library: library))
         _position = State(initialValue: entry.position)
@@ -56,7 +74,7 @@ struct ReaderScreen: View {
                         position = $0
                         positionDirty = true
                     } selection: {
-                        selection = $0
+                        controls.selection = $0
                     } interaction: {
                         tracker.interact()
                     }
@@ -70,7 +88,7 @@ struct ReaderScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar { toolbar }
-            .sheet(item: $sheet) { item in
+            .sheet(item: $controls.sheet) { item in
                 switch item {
                 case .appearance: AppearanceView(library: library)
                 case .edit: EditorView(entry: entry, library: library)
@@ -78,15 +96,18 @@ struct ReaderScreen: View {
                 case .note:
                     NavigationStack {
                         Form {
-                            if let noteDraft { Section("Selected text") { Text(noteDraft.quote).font(.system(.body, design: .serif)) } }
-                            Section("Note") { TextEditor(text: $annotationDraft).frame(minHeight: 140).accessibilityLabel("Note text") }
+                            if let noteDraft = controls.noteDraft { Section("Selected text") { Text(noteDraft.quote).font(.system(.body, design: .serif)) } }
+                            Section("Note") { TextEditor(text: $controls.annotationDraft).frame(minHeight: 140).accessibilityLabel("Note text") }
                         }.formStyle(.grouped)
                         .navigationTitle("Add Note")
                         .toolbar {
-                            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { sheet = nil } }
+                            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { controls.sheet = nil } }
                             ToolbarItem(placement: .confirmationAction) {
-                                Button("Save") { addNote(noteDraft, text: annotationDraft); sheet = nil }
-                                    .disabled(annotationDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                Button("Save") {
+                                    controls.addNote(to: entry.id, in: library, selection: controls.noteDraft, text: controls.annotationDraft)
+                                    controls.sheet = nil
+                                }
+                                    .disabled(controls.annotationDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             }
                         }
                     }
@@ -152,11 +173,13 @@ struct ReaderScreen: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            if let selection {
-                Button("Highlight", systemImage: "highlighter") { addNote(selection, text: "") }
+            if let selection = controls.selection {
+                Button("Highlight", systemImage: "highlighter") {
+                    controls.addNote(to: entry.id, in: library, selection: selection, text: "")
+                }
                     .buttonStyle(.borderless)
             }
-            Button("Add Note", systemImage: "note.text.badge.plus") { compose(selection) }
+            Button("Add Note", systemImage: "note.text.badge.plus", action: controls.compose)
                 .labelStyle(.iconOnly).buttonStyle(.borderless)
             Button(entry.state.completed ? "Completed" : "Mark Complete",
                    systemImage: entry.state.completed ? "checkmark.circle.fill" : "checkmark.circle") {
@@ -178,7 +201,7 @@ struct ReaderScreen: View {
                     Text(repairError)
                 } actions: {
                     Button("Retry Import") { repairAttempt += 1 }
-                    Button("Edit Article") { sheet = .edit }
+                    Button("Edit Article") { controls.sheet = .edit }
                 }
             } else {
                 ProgressView("Fetching article text…")
@@ -189,7 +212,7 @@ struct ReaderScreen: View {
     }
 
     private var canTrack: Bool {
-        shown && phase == .active && windowActive && deviceAwake && !covered && sheet == nil && !entry.article.needsImportRepair
+        shown && phase == .active && windowActive && deviceAwake && !covered && controls.sheet == nil && !entry.article.needsImportRepair
     }
 
     private func savePosition() {
@@ -205,18 +228,6 @@ struct ReaderScreen: View {
         library.setState(entry.id, state)
     }
 
-    private func compose(_ selection: ReaderSelection?) {
-        noteDraft = selection
-        annotationDraft = ""
-        sheet = .note
-    }
-
-    private func addNote(_ selection: ReaderSelection?, text: String) {
-        library.addAnnotation(Annotation(articleID: entry.id, quote: selection?.quote ?? "",
-                                         note: String(text.prefix(40_000)), spans: selection?.spans))
-        self.selection = nil
-    }
-
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         #if os(macOS)
         ToolbarItem(placement: .navigation) {
@@ -225,39 +236,18 @@ struct ReaderScreen: View {
         }
         #endif
         ToolbarItem(placement: .primaryAction) {
-            Button("Reading Appearance", systemImage: "textformat.size") { sheet = .appearance }
+            Button("Reading Appearance", systemImage: "textformat.size") { controls.sheet = .appearance }
         }
+        #if os(iOS)
         ToolbarItem(placement: .secondaryAction) {
-            #if os(macOS)
-            Menu("Article Actions", systemImage: "ellipsis.circle") {
-                articleActions
+            Button(entry.state.favorite ? "Remove Favorite" : "Favorite",
+                   systemImage: entry.state.favorite ? "star.fill" : "star") { changeState { $0.favorite.toggle() } }
+            Button("Highlights & Notes", systemImage: "highlighter") { controls.sheet = .annotations }
+            Button("Edit Article", systemImage: "square.and.pencil") { controls.sheet = .edit }
+            if let url = entry.article.url {
+                Link(destination: url) { Label("Open Original", systemImage: "arrow.up.right.square") }
             }
-            #else
-            articleActions
-            #endif
         }
-    }
-
-    @ViewBuilder private var articleActions: some View {
-        Button(entry.state.favorite ? "Remove Favorite" : "Favorite",
-               systemImage: entry.state.favorite ? "star.fill" : "star") { changeState { $0.favorite.toggle() } }
-        Button("Highlights & Notes", systemImage: "highlighter") { sheet = .annotations }
-        Button("Edit Article", systemImage: "square.and.pencil") { sheet = .edit }
-        if let url = entry.article.url { Link(destination: url) { Label("Open Original", systemImage: "arrow.up.right.square") } }
-        #if os(macOS)
-        if !entry.article.needsImportRepair {
-            if let selection {
-                Button("Highlight", systemImage: "highlighter") { addNote(selection, text: "") }
-            }
-            Button("Add Note", systemImage: "note.text.badge.plus") { compose(selection) }
-            Button(entry.state.completed ? "Mark Incomplete" : "Mark Complete",
-                   systemImage: entry.state.completed ? "checkmark.circle.fill" : "checkmark.circle") {
-                changeState { $0.completed.toggle() }
-            }.keyboardShortcut(.return, modifiers: [.command, .shift])
-        }
-        Button("Toggle Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") {
-            NSApp.keyWindow?.toggleFullScreen(nil)
-        }.keyboardShortcut("f", modifiers: [.command, .control])
         #endif
     }
 
@@ -297,6 +287,50 @@ struct ReaderScreen: View {
         savePosition()
     }
 }
+
+#if os(macOS)
+struct ArticleSidebarActions: View {
+    let entry: LibraryArticle
+    let library: Library
+    let controls: ReaderControls
+
+    var body: some View {
+        Section("Article Actions") {
+            Button(entry.state.favorite ? "Remove Favorite" : "Favorite",
+                   systemImage: entry.state.favorite ? "star.fill" : "star") {
+                changeState { $0.favorite.toggle() }
+            }
+            Button("Highlights & Notes", systemImage: "highlighter") { controls.sheet = .annotations }
+            Button("Edit Article", systemImage: "square.and.pencil") { controls.sheet = .edit }
+            if let url = entry.article.url {
+                Link(destination: url) { Label("Open Original", systemImage: "arrow.up.right.square") }
+            }
+            if !entry.article.needsImportRepair {
+                if let selection = controls.selection {
+                    Button("Highlight", systemImage: "highlighter") {
+                        controls.addNote(to: entry.id, in: library, selection: selection, text: "")
+                    }
+                }
+                Button("Add Note", systemImage: "note.text.badge.plus", action: controls.compose)
+                Button(entry.state.completed ? "Mark Incomplete" : "Mark Complete",
+                       systemImage: entry.state.completed ? "checkmark.circle.fill" : "checkmark.circle") {
+                    changeState { $0.completed.toggle() }
+                }.keyboardShortcut(.return, modifiers: [.command, .shift])
+            }
+            Button("Toggle Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") {
+                NSApp.keyWindow?.toggleFullScreen(nil)
+            }.keyboardShortcut("f", modifiers: [.command, .control])
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func changeState(_ modify: (inout ArticleState) -> Void) {
+        guard var state = library.article(entry.id)?.state else { return }
+        modify(&state)
+        library.setState(entry.id, state)
+    }
+}
+#endif
 
 struct EditorView: View {
     let entry: LibraryArticle

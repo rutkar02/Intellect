@@ -42,6 +42,7 @@ struct RootView: View {
     @State private var sync: SyncController
     @State private var section: AppSection = .today
     @State private var articleID: String?
+    @State private var readerControls = ReaderControls()
     @State private var sheet: Sheet?
     @State private var milestonePulse = 0
     @AppStorage(SharedImport.key) private var sharedInput: String?
@@ -112,7 +113,7 @@ struct RootView: View {
     private func importSheet(_ value: String) -> some View {
         ImportView(library: library, initial: value) { id in
             section = .library
-            articleID = id
+            open(id)
         }
     }
 
@@ -128,6 +129,7 @@ struct RootView: View {
     }
 
     private func open(_ id: String) {
+        if articleID != id { readerControls = ReaderControls() }
         articleID = id
     }
 
@@ -145,6 +147,9 @@ struct RootView: View {
                     ForEach(AppSection.allCases) { item in
                         Label(item.rawValue, systemImage: item.icon).tag(item)
                     }
+                    if let articleID, let entry = library.article(articleID) {
+                        ArticleSidebarActions(entry: entry, library: library, controls: readerControls)
+                    }
                 }.listStyle(.sidebar)
                 Button { sheet = .settings } label: {
                     Label(sync.status, systemImage: sync.connected ? "arrow.triangle.2.circlepath" : "internaldrive")
@@ -154,7 +159,7 @@ struct RootView: View {
             .navigationSplitViewColumnWidth(min: 185, ideal: 215, max: 260)
         } detail: {
             if let articleID, let entry = library.article(articleID) {
-                ReaderScreen(entry: entry, library: library, covered: sheet != nil) { self.articleID = nil }
+                ReaderScreen(entry: entry, library: library, covered: sheet != nil, controls: readerControls) { self.articleID = nil }
                     .id(articleID)
             } else {
                 page(section)
@@ -177,7 +182,7 @@ struct RootView: View {
                 get: { articleID != nil }, set: { if !$0 { articleID = nil } }
             )) {
                 if let articleID, let entry = library.article(articleID) {
-                    ReaderScreen(entry: entry, library: library, covered: sheet != nil) { self.articleID = nil }
+                    ReaderScreen(entry: entry, library: library, covered: sheet != nil, controls: readerControls) { self.articleID = nil }
                         .id(articleID)
                 } else {
                     ContentUnavailableView("Article unavailable", systemImage: "doc")
