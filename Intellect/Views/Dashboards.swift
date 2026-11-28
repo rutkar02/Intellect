@@ -29,7 +29,6 @@ struct TodayView: View {
                         Button("Save an Article", systemImage: "plus", action: add).buttonStyle(.borderedProminent)
                     }
                 }
-                if let next = stats.next { NextMilestone(next: next, seconds: stats.lifetime) }
                 #if os(iOS)
                 Label(sync.status, systemImage: sync.connected ? "arrow.triangle.2.circlepath" : "internaldrive")
                     .font(.caption).foregroundStyle(.secondary)
