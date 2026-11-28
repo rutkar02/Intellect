@@ -26,9 +26,7 @@ struct ReaderWeb {
                                          forMainFrameOnly: true, in: .defaultClient))
         let web = WKWebView(frame: .zero, configuration: configuration)
         web.navigationDelegate = coordinator
-        #if os(macOS)
-        web.underPageBackgroundColor = NSColor(red: 0.09, green: 0.10, blue: 0.09, alpha: 1)
-        #else
+        #if os(iOS)
         web.isOpaque = false
         web.backgroundColor = .clear
         web.scrollView.backgroundColor = .clear
@@ -44,6 +42,16 @@ struct ReaderWeb {
         coordinator.content = content
         coordinator.restore = sameText ? (coordinator.currentPosition ?? entry.position) : entry.position
         coordinator.currentPosition = coordinator.restore
+        if let rgb = UInt32(preferences.theme.colors.paper.dropFirst(), radix: 16) {
+            let red = CGFloat((rgb >> 16) & 0xff) / 255
+            let green = CGFloat((rgb >> 8) & 0xff) / 255
+            let blue = CGFloat(rgb & 0xff) / 255
+            #if os(macOS)
+            web.underPageBackgroundColor = NSColor(srgbRed: red, green: green, blue: blue, alpha: 1)
+            #else
+            web.underPageBackgroundColor = UIColor(red: red, green: green, blue: blue, alpha: 1)
+            #endif
+        }
         coordinator.navigation = web.loadHTMLString(Self.html(content), baseURL: nil)
     }
 

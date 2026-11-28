@@ -64,7 +64,7 @@ struct ReaderScreen: View {
                 } else {
                     #if os(iOS)
                     ProgressView(value: entry.state.completed ? 1 : position.fraction)
-                        .progressViewStyle(.linear).tint(Palette.lime).labelsHidden()
+                        .progressViewStyle(.linear).tint(Palette.accent).labelsHidden()
                         .accessibilityLabel("Reading progress")
                         .accessibilityValue("\(Int((entry.state.completed ? 1 : position.fraction) * 100)) percent")
                     #endif
@@ -167,7 +167,7 @@ struct ReaderScreen: View {
         HStack {
             if tracker.idle {
                 Button("Resume tracking", systemImage: "play.circle") { tracker.interact() }
-                    .buttonStyle(.plain).foregroundStyle(Palette.lime)
+                    .buttonStyle(.plain).foregroundStyle(Palette.accent)
             } else {
                 Label(durationLabel(library.statistics().articleTimes[entry.id, default: 0], showSeconds: true) + " tracked", systemImage: "clock")
                     .foregroundStyle(.secondary)
@@ -405,7 +405,7 @@ struct NotesView: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 6) {
                                 if !item.value.quote.isEmpty {
-                                    Text(item.value.quote).font(.system(.body, design: .serif)).foregroundStyle(Palette.lime)
+                                    Text(item.value.quote).font(.system(.body, design: .serif)).foregroundStyle(Palette.accent)
                                 }
                                 if !item.value.note.isEmpty { Text(item.value.note) }
                             }.padding(.vertical, 5)

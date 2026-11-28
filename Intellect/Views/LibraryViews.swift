@@ -197,7 +197,7 @@ private struct ReadingHistory: View {
                 Text(entry.start.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Text(durationLabel(entry.duration, showSeconds: true)).font(.callout.monospacedDigit()).foregroundStyle(Palette.lime)
+            Text(durationLabel(entry.duration, showSeconds: true)).font(.callout.monospacedDigit()).foregroundStyle(Palette.accent)
         }.padding(.vertical, 5).contentShape(Rectangle())
     }
 }
@@ -209,9 +209,9 @@ struct ArticleRow: View {
     var body: some View {
         HStack(spacing: 13) {
             Image(systemName: entry.state.completed ? "checkmark.circle" : "doc.text")
-                .font(.system(size: 18)).foregroundStyle(Palette.lime)
+                .font(.system(size: 18)).foregroundStyle(Palette.accent)
                 .frame(width: 42, height: 42)
-                .background(Palette.lime.opacity(0.09), in: RoundedRectangle(cornerRadius: 11))
+                .background(Palette.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 11))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
                 Text(entry.article.title).font(.headline).lineLimit(2)
@@ -219,7 +219,7 @@ struct ArticleRow: View {
             }
             Spacer(minLength: 5)
             if entry.state.favorite {
-                Image(systemName: "star.fill").foregroundStyle(Palette.lime).font(.caption).accessibilityLabel("Favorite")
+                Image(systemName: "star.fill").foregroundStyle(Palette.accent).font(.caption).accessibilityLabel("Favorite")
             }
             Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                 .accessibilityHidden(true)

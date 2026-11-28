@@ -20,10 +20,11 @@ enum AppSection: String, CaseIterable, Identifiable {
 }
 
 enum Palette {
-    static let lime = Color(red: 0.78, green: 0.91, blue: 0.45)
-    static let background = Color(red: 0.079, green: 0.088, blue: 0.082)
-    static let surface = Color(red: 0.112, green: 0.123, blue: 0.113)
-    static let border = Color.white.opacity(0.10)
+    static let accent = Color("AccentColor")
+    static let background = Color(red: 10.0 / 255, green: 7.0 / 255, blue: 5.0 / 255)
+    static let surface = Color(red: 19.0 / 255, green: 14.0 / 255, blue: 11.0 / 255)
+    static let ink = Color(red: 240.0 / 255, green: 231.0 / 255, blue: 214.0 / 255)
+    static let border = accent.opacity(0.16)
 }
 
 enum Clipboard {
@@ -71,7 +72,8 @@ struct RootView: View {
 
     var body: some View {
         navigation
-            .tint(Palette.lime)
+            .tint(Palette.accent)
+            .foregroundStyle(Palette.ink)
             .preferredColorScheme(.dark)
             .sheet(item: $sheet, onDismiss: acceptSharedImport) { item in
                 switch item {
@@ -143,7 +145,7 @@ struct RootView: View {
         NavigationSplitView {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
-                    Image(systemName: "infinity").font(.system(size: 25, weight: .semibold)).foregroundStyle(Palette.lime)
+                    Image(systemName: "infinity").font(.system(size: 25, weight: .semibold)).foregroundStyle(Palette.accent)
                     Text("Intellect").font(.title2.weight(.semibold))
                 }.padding(.horizontal, 18).padding(.vertical, 18)
                 List(selection: Binding<AppSection?>(
@@ -155,12 +157,13 @@ struct RootView: View {
                     if let articleID, let entry = library.article(articleID) {
                         ArticleSidebarActions(entry: entry, library: library, controls: readerControls)
                     }
-                }.listStyle(.sidebar)
+                }.listStyle(.sidebar).scrollContentBackground(.hidden)
                 Button { sheet = .settings } label: {
                     Label(sync.status, systemImage: sync.connected ? "arrow.triangle.2.circlepath" : "internaldrive")
                         .font(.caption)
                 }.buttonStyle(.borderless).foregroundStyle(.secondary).padding(16)
             }
+            .background(Palette.background)
             .navigationSplitViewColumnWidth(min: 185, ideal: 215, max: 260)
         } detail: {
             if let articleID, let entry = library.article(articleID) {

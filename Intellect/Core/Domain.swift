@@ -66,9 +66,9 @@ enum Theme: String, Codable, CaseIterable, Identifiable {
 
     var colors: (paper: String, ink: String, highlight: String) {
         switch self {
-        case .light: ("#fcfaf6", "#222423", "#deef9a")
-        case .dark: ("#171918", "#ebece5", "#425a24")
-        case .sepia: ("#f2e6ce", "#35291d", "#e4ce79")
+        case .light: ("#fcfaf6", "#27201a", "#f3dcae")
+        case .dark: ("#141210", "#f0e7d6", "#4f3815")
+        case .sepia: ("#f2e6ce", "#35291d", "#e7c179")
         }
     }
 }

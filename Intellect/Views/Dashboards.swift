@@ -45,7 +45,7 @@ struct Metric: View {
 
     var body: some View {
         Panel {
-            Image(systemName: icon).foregroundStyle(Palette.lime).accessibilityHidden(true)
+            Image(systemName: icon).foregroundStyle(Palette.accent).accessibilityHidden(true)
             Text(value).font(.title2.monospacedDigit().weight(.semibold)).lineLimit(1).minimumScaleFactor(0.55)
             Text(title).font(.caption).foregroundStyle(.secondary)
         }
@@ -65,10 +65,10 @@ struct NextMilestone: View {
                     Text(next.name).font(.headline)
                 }
                 Spacer()
-                Text("\(next.hours.formatted())h").font(.callout.monospacedDigit()).foregroundStyle(Palette.lime)
+                Text("\(next.hours.formatted())h").font(.callout.monospacedDigit()).foregroundStyle(Palette.accent)
             }
             ProgressView(value: min(1, seconds / (Double(next.hours) * 3600)))
-                .tint(Palette.lime).accessibilityLabel("Milestone progress")
+                .tint(Palette.accent).accessibilityLabel("Milestone progress")
         }
     }
 }
@@ -96,7 +96,7 @@ struct AchievementsView: View {
                 ForEach(Milestone.all) { milestone in
                     let unlocked = stats.lifetime >= Double(milestone.hours) * 3600
                     HStack(spacing: 12) {
-                        Image(systemName: unlocked ? "seal.fill" : "seal").foregroundStyle(unlocked ? Palette.lime : .secondary)
+                        Image(systemName: unlocked ? "seal.fill" : "seal").foregroundStyle(unlocked ? Palette.accent : .secondary)
                             .accessibilityLabel(unlocked ? "Earned" : "Locked")
                         Text(milestone.name)
                         Spacer()
@@ -128,7 +128,7 @@ struct InsightsView: View {
             DashboardLayout {
                 Text(timeline.date.formatted(.dateTime.weekday(.wide).month(.wide).day()))
                     .font(.system(.title2, design: .serif, weight: .semibold))
-                    .foregroundStyle(Palette.lime)
+                    .foregroundStyle(Palette.accent)
                     .accessibilityAddTraits(.isHeader)
                 Panel {
                     ViewThatFits(in: .horizontal) {
@@ -157,7 +157,7 @@ struct InsightsView: View {
                     Chart(buckets(stats)) { item in
                         BarMark(x: .value("Date", item.date, unit: period == .year ? .month : .day),
                                 y: .value("Minutes", item.seconds / 60))
-                        .foregroundStyle(Palette.lime.gradient)
+                        .foregroundStyle(Palette.accent.gradient)
                         .cornerRadius(3)
                     }.chartYAxisLabel("Minutes").frame(height: 200)
                 }
@@ -170,7 +170,7 @@ struct InsightsView: View {
                         let data = stats.categoryTimes.sorted { $0.value > $1.value }
                         Chart(data, id: \.key) { category in
                             BarMark(x: .value("Minutes", category.value / 60), y: .value("Category", category.key))
-                                .foregroundStyle(Palette.lime.gradient)
+                                .foregroundStyle(Palette.accent.gradient)
                         }
                         .chartXAxisLabel("Minutes").frame(height: CGFloat(max(100, data.count * 35)))
                     }
@@ -181,10 +181,10 @@ struct InsightsView: View {
 
     private func ring(_ ratio: Double, time: TimeInterval) -> some View {
         ZStack {
-            Circle().stroke(Palette.lime.opacity(0.13), lineWidth: 12)
+            Circle().stroke(Palette.accent.opacity(0.13), lineWidth: 12)
             if ratio > 0 {
                 Circle().trim(from: 0, to: min(1, ratio))
-                    .stroke(Palette.lime.gradient, style: StrokeStyle(lineWidth: 12, lineCap: .round))
+                    .stroke(Palette.accent.gradient, style: StrokeStyle(lineWidth: 12, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .animation(.easeOut(duration: 0.45), value: ratio)
             }
@@ -261,7 +261,7 @@ struct ActivityHeatmap: View {
                 Text("Less").font(.caption2).foregroundStyle(.secondary)
                 ForEach([0, 0.22, 0.44, 0.67, 1], id: \.self) { opacity in
                     RoundedRectangle(cornerRadius: 2)
-                        .fill(opacity == 0 ? Color.white.opacity(0.08) : Palette.lime.opacity(opacity))
+                        .fill(opacity == 0 ? Palette.ink.opacity(0.08) : Palette.accent.opacity(opacity))
                         .frame(width: 10, height: 10)
                 }
                 Text("More").font(.caption2).foregroundStyle(.secondary)
@@ -274,8 +274,8 @@ struct ActivityHeatmap: View {
         let opacity = min(1, 0.22 + floor(minutes / 15) * 0.22)
         return Button { selected = day } label: {
             RoundedRectangle(cornerRadius: 2)
-                .fill(minutes == 0 ? Color.white.opacity(0.08) : Palette.lime.opacity(opacity))
-                .overlay { if selected == day { RoundedRectangle(cornerRadius: 2).strokeBorder(Color.white) } }
+                .fill(minutes == 0 ? Palette.ink.opacity(0.08) : Palette.accent.opacity(opacity))
+                .overlay { if selected == day { RoundedRectangle(cornerRadius: 2).strokeBorder(Palette.ink) } }
                 .frame(width: size, height: size)
         }.buttonStyle(.plain)
             .accessibilityLabel(day.formatted(date: .abbreviated, time: .omitted))
