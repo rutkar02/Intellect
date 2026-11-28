@@ -12,27 +12,34 @@ struct TodayView: View {
             let stats = library.statistics(now: timeline.date)
             DashboardLayout {
                 let saved = library.articles.filter { !$0.state.archived && !$0.state.completed }
-                if let recent = saved.filter({ $0.lastRead > 0 }).max(by: { $0.lastRead < $1.lastRead }) {
-                    Panel {
-                        Text("Continue reading").font(.headline)
-                        Button { open(recent.id) } label: { ArticleRow(entry: recent, seconds: stats.articleTimes[recent.id, default: 0]) }
-                            .buttonStyle(.plain)
-                    }
-                } else if let candidate = saved.max(by: { $0.article.added < $1.article.added }) {
-                    Panel {
-                        Text("Read next").font(.headline)
-                        Button { open(candidate.id) } label: { ArticleRow(entry: candidate) }.buttonStyle(.plain)
-                    }
-                } else {
+                if saved.isEmpty {
                     Panel {
                         Text("Your reading queue is clear").font(.headline)
                         Button("Save an Article", systemImage: "plus", action: add).buttonStyle(.borderedProminent)
                     }
+                } else {
+                    let inProgress = saved.filter { $0.lastRead > 0 }.sorted { $0.lastRead > $1.lastRead }
+                    let unread = saved.filter { $0.lastRead == 0 }.sorted { $0.article.added > $1.article.added }
+                    queuePanel("Continue reading", entries: inProgress, times: stats.articleTimes)
+                    queuePanel("Read next", entries: unread, times: stats.articleTimes)
                 }
                 #if os(iOS)
                 Label(sync.status, systemImage: sync.connected ? "arrow.triangle.2.circlepath" : "internaldrive")
                     .font(.caption).foregroundStyle(.secondary)
                 #endif
+            }
+        }
+    }
+
+    @ViewBuilder private func queuePanel(_ title: String, entries: [LibraryArticle], times: [String: TimeInterval]) -> some View {
+        if !entries.isEmpty {
+            Panel {
+                Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+                ForEach(entries) { entry in
+                    Button { open(entry.id) } label: {
+                        ArticleRow(entry: entry, seconds: times[entry.id, default: 0])
+                    }.buttonStyle(.plain)
+                }
             }
         }
     }
