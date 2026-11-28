@@ -22,6 +22,7 @@ struct IntellectChecks {
         try await testStoreAndReplication()
         try await testImport()
         try testXImportAndRepair()
+        try testYouTubeFormatting()
         try await testReader()
         if let address = ProcessInfo.processInfo.environment["INTELLECT_TEST_ARTICLE_URL"] {
             let url = try ArticleImporter.url(address)
@@ -42,6 +43,13 @@ struct IntellectChecks {
                           article.text.components(separatedBy: "\n\n").count > 200,
                           "Paul Graham’s essay imports with its full body and paragraph breaks")
                 print("How to Do Great Work imported with \(words.formatted()) words.")
+            }
+            if YouTubeVideo(url)?.id == "ZgpMtombn9A" {
+                let words = article.text.split(whereSeparator: \.isWhitespace).count
+                try check(article.title == "AI's Strange Obsession with Enlightenment" && article.author == "hands" &&
+                          words > 1_000 && article.text.components(separatedBy: "\n\n").count > 8,
+                          "The exact YouTube video retains its title, channel, and full caption text as paragraphs")
+                print("YouTube transcript imported with \(words.formatted()) words.")
             }
             print("Live public URL import passed.")
         }
@@ -229,6 +237,27 @@ struct IntellectChecks {
         try check(limited["limited"] as? Bool == true, "Declared paywall respected")
         let social = try await HTMLExtractor().parse("<title>Sign in to continue</title>", social: true)
         try check(social["limited"] as? Bool == true, "X login wall falls back to paste")
+    }
+
+    static func testYouTubeFormatting() throws {
+        let watch = URL(string: "https://www.youtube.com/watch?v=ZgpMtombn9A&t=37")!
+        let short = URL(string: "https://youtu.be/ZgpMtombn9A?si=test")!
+        try check(ArticleIdentity.key(url: watch, text: "") == ArticleIdentity.key(url: short, text: ""),
+                  "Watch and share links identify the same YouTube article")
+        try check(YouTubeVideo(URL(string: "https://youtube.com.example.net/watch?v=ZgpMtombn9A")!) == nil &&
+                  YouTubeVideo(URL(string: "https://www.youtube.com/watch?v=wrong")!) == nil,
+                  "YouTube matching checks the host and video ID")
+        let words = String(repeating: "speech ", count: 75) + "ends."
+        let text = YouTubeTranscript.articleText([
+            .init(text: words, seconds: 0),
+            .init(text: "Another thought begins.\nIt stays with this paragraph.", seconds: 15)
+        ])
+        try check(text.hasSuffix("ends.\n\nAnother thought begins. It stays with this paragraph."),
+                  "Captions are joined into readable paragraphs at sentence boundaries")
+        try check(YouTubeTranscript.timestamp("1:02:03") == 3723 && YouTubeTranscript.timestamp("0:80") == nil &&
+                  YouTubeTranscript.pastedArticleText("0:00\nThe first line.\n0:05 The next line.") ==
+                      "The first line. The next line.",
+                  "Pasted YouTube transcripts lose their cue timestamps")
     }
 
     static func testXImportAndRepair() throws {

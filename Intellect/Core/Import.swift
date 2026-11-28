@@ -4,7 +4,7 @@ import ImageIO
 import UniformTypeIdentifiers
 
 enum ImportError: LocalizedError {
-    case invalidURL, limited, tooLarge, empty, unavailable, xUnavailable
+    case invalidURL, limited, tooLarge, empty, unavailable, xUnavailable, youtubeUnavailable
     var errorDescription: String? {
         switch self {
         case .invalidURL: "Enter a valid web link."
@@ -13,6 +13,7 @@ enum ImportError: LocalizedError {
         case .empty: "Enter some article text."
         case .unavailable: "Readable text could not be extracted. You can paste the article instead."
         case .xUnavailable: "The X post could not be retrieved through Xtracticle. Try again later or paste the text from the original."
+        case .youtubeUnavailable: "YouTube’s transcript could not be loaded. Open the original, choose Show transcript if available, and paste it here."
         }
     }
 }
@@ -37,6 +38,14 @@ enum ImportError: LocalizedError {
     }
 
     static func fetch(_ source: URL) async throws -> Article {
+        if let video = YouTubeVideo(source) {
+            let transcript = try await YouTubeTranscriptReader().read(video)
+            var article = try text(transcript.body, title: transcript.title, url: source)
+            article.author = String(transcript.author.prefix(200))
+            article.cover = transcript.cover
+            if let cover = transcript.cover { article.coverData = await thumbnail(cover) }
+            return article
+        }
         if let endpoint = XPostImport.endpoint(for: source) {
             return try await fetchXPost(source, endpoint: endpoint)
         }

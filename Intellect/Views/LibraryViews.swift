@@ -271,6 +271,8 @@ struct ImportView: View {
                     Section("Article URL") {
                         TextField("", text: $link)
                             .accessibilityLabel("Article URL")
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             .focused($focusedMode, equals: .link)
                             #if os(iOS)
                             .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -294,9 +296,11 @@ struct ImportView: View {
                         }
                     }
                 }
-                if busy { ProgressView("Fetching article…") }
+                if busy {
+                    let isVideo = (try? ArticleImporter.url(link)).flatMap(YouTubeVideo.init) != nil
+                    ProgressView(isVideo ? "Fetching transcript…" : "Fetching article…")
+                }
             }.formStyle(.grouped)
-                .navigationTitle("Save Article")
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                     ToolbarItem(placement: .confirmationAction) {
@@ -351,7 +355,9 @@ struct ImportView: View {
                     }
                     entry = try await ArticleImporter.fetch(url)
                 } else {
-                    entry = try ArticleImporter.text(content, title: "", url: fallbackSource)
+                    let isVideo = fallbackSource.flatMap(YouTubeVideo.init) != nil
+                    let body = isVideo ? YouTubeTranscript.pastedArticleText(content) : content
+                    entry = try ArticleImporter.text(body, title: "", url: fallbackSource)
                 }
                 try Task.checkCancellation()
                 let result = try library.add(entry)

@@ -115,6 +115,7 @@ struct Record: Codable, Equatable {
 
 enum ArticleIdentity {
     static func canonical(_ url: URL) -> URL {
+        if let video = YouTubeVideo(url) { return video.url }
         guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return url }
         parts.fragment = nil
         parts.scheme = parts.scheme?.lowercased()
