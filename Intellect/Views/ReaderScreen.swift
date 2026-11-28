@@ -24,6 +24,12 @@ struct ReaderScreen: View {
     @State private var repairAttempt = 0
     @State private var repairError: String?
 
+    #if os(macOS)
+    @AppStorage("showsReadingBar") private var showsReadingBar = true
+    #else
+    private let showsReadingBar = true
+    #endif
+
     enum Sheet: String, Identifiable {
         case appearance, edit, annotations, note
         var id: Self { self }
@@ -44,10 +50,12 @@ struct ReaderScreen: View {
                 if entry.article.needsImportRepair {
                     incompleteImport
                 } else {
+                    #if os(iOS)
                     ProgressView(value: entry.state.completed ? 1 : position.fraction)
                         .progressViewStyle(.linear).tint(Palette.lime).labelsHidden()
                         .accessibilityLabel("Reading progress")
                         .accessibilityValue("\(Int((entry.state.completed ? 1 : position.fraction) * 100)) percent")
+                    #endif
                     ReaderWeb(entry: entry, preferences: library.preferences, annotations: library.annotations(for: entry.id)) {
                         tracker.setReady($0)
                     } position: {
@@ -58,32 +66,7 @@ struct ReaderScreen: View {
                     } interaction: {
                         tracker.interact()
                     }
-                    HStack {
-                        if tracker.idle {
-                            Button("Resume tracking", systemImage: "play.circle") { tracker.interact() }
-                                .buttonStyle(.plain).foregroundStyle(Palette.lime)
-                        } else {
-                            Label(durationLabel(library.statistics().articleTimes[entry.id, default: 0], showSeconds: true) + " tracked", systemImage: "clock")
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        if let selection {
-                            Button("Highlight", systemImage: "highlighter") { addNote(selection, text: "") }
-                                .buttonStyle(.borderless)
-                        }
-                        Button("Add Note", systemImage: "note.text.badge.plus") { compose(selection) }
-                            .labelStyle(.iconOnly).buttonStyle(.borderless)
-                        Button(entry.state.completed ? "Completed" : "Mark Complete",
-                               systemImage: entry.state.completed ? "checkmark.circle.fill" : "checkmark.circle") {
-                            changeState { $0.completed.toggle() }
-                        }.buttonStyle(.borderless)
-                            #if os(macOS)
-                            .keyboardShortcut(.return, modifiers: [.command, .shift])
-                            #endif
-                    }
-                    .font(.caption)
-                    .padding(.vertical, 9).padding(.horizontal, 14)
-                    .background(Palette.surface)
+                    if showsReadingBar { readingBar }
                 }
             }
             .navigationTitle(entry.article.title)
@@ -162,6 +145,35 @@ struct ReaderScreen: View {
         )
     }
 
+    private var readingBar: some View {
+        HStack {
+            if tracker.idle {
+                Button("Resume tracking", systemImage: "play.circle") { tracker.interact() }
+                    .buttonStyle(.plain).foregroundStyle(Palette.lime)
+            } else {
+                Label(durationLabel(library.statistics().articleTimes[entry.id, default: 0], showSeconds: true) + " tracked", systemImage: "clock")
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if let selection {
+                Button("Highlight", systemImage: "highlighter") { addNote(selection, text: "") }
+                    .buttonStyle(.borderless)
+            }
+            Button("Add Note", systemImage: "note.text.badge.plus") { compose(selection) }
+                .labelStyle(.iconOnly).buttonStyle(.borderless)
+            Button(entry.state.completed ? "Completed" : "Mark Complete",
+                   systemImage: entry.state.completed ? "checkmark.circle.fill" : "checkmark.circle") {
+                changeState { $0.completed.toggle() }
+            }.buttonStyle(.borderless)
+                #if os(macOS)
+                .keyboardShortcut(.return, modifiers: [.command, .shift])
+                #endif
+        }
+        .font(.caption)
+        .padding(.vertical, 9).padding(.horizontal, 14)
+        .background(Palette.surface)
+    }
+
     private var incompleteImport: some View {
         Group {
             if let repairError {
@@ -227,6 +239,9 @@ struct ReaderScreen: View {
             Button("Edit Article", systemImage: "square.and.pencil") { sheet = .edit }
             if let url = entry.article.url { Link(destination: url) { Label("Open Original", systemImage: "arrow.up.right.square") } }
             #if os(macOS)
+            Button(showsReadingBar ? "Hide Reading Bar" : "Show Reading Bar", systemImage: "rectangle.bottomthird.inset.filled") {
+                showsReadingBar.toggle()
+            }.keyboardShortcut("b", modifiers: [.command, .option])
             Button("Toggle Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") {
                 NSApp.keyWindow?.toggleFullScreen(nil)
             }.keyboardShortcut("f", modifiers: [.command, .control])
