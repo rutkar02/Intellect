@@ -10,6 +10,7 @@ struct ReaderWeb {
     let entry: LibraryArticle
     let preferences: Preferences
     let annotations: [LibraryAnnotation]
+    var extendsIntoSafeArea = false
     let ready: (Bool) -> Void
     let position: (Position) -> Void
     let selection: (ReaderSelection?) -> Void
@@ -37,6 +38,12 @@ struct ReaderWeb {
 
     @MainActor func update(_ web: WKWebView, coordinator: Coordinator) {
         coordinator.parent = self
+        #if os(iOS)
+        let insetBehavior: UIScrollView.ContentInsetAdjustmentBehavior = extendsIntoSafeArea ? .never : .automatic
+        if web.scrollView.contentInsetAdjustmentBehavior != insetBehavior {
+            web.scrollView.contentInsetAdjustmentBehavior = insetBehavior
+        }
+        #endif
         let content = Content(article: entry.article, preferences: preferences, annotations: annotations.map(\.value))
         guard coordinator.content != content else { return }
         let sameText = coordinator.content?.article.text == entry.article.text
@@ -211,7 +218,7 @@ struct ReaderWeb {
         let language = Locale.current.language.languageCode?.identifier ?? "en"
         return #"""
         <!doctype html><html lang="\#(escape(language))"><head>
-        <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
         <style>
           :root { color-scheme: \#(prefs.theme == .dark ? "dark" : "light"); }

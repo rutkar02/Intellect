@@ -46,9 +46,7 @@ struct ReaderScreen: View {
     @State private var repairError: String?
     @State private var pendingSheet: ReaderControls.Sheet?
     @State private var settingsSelection: ReaderSelection?
-    #if os(iOS)
     @State private var isFullScreen = false
-    #endif
 
     init(entry: LibraryArticle, library: Library, covered: Bool, controls: ReaderControls, close: @escaping () -> Void) {
         self.entry = entry
@@ -66,7 +64,8 @@ struct ReaderScreen: View {
                 if entry.article.needsImportRepair {
                     incompleteImport
                 } else {
-                    ReaderWeb(entry: entry, preferences: library.preferences, annotations: library.annotations(for: entry.id)) {
+                    ReaderWeb(entry: entry, preferences: library.preferences, annotations: library.annotations(for: entry.id),
+                              extendsIntoSafeArea: isFullScreen) {
                         tracker.setReady($0)
                     } position: {
                         position = $0
@@ -81,6 +80,7 @@ struct ReaderScreen: View {
                         #endif
                     }
                     #if os(iOS)
+                    .ignoresSafeArea(.container, edges: isFullScreen ? [.top, .horizontal] : [])
                     .accessibilityAction(named: Text(isFullScreen ? "Show reading controls" : "Enter full-screen reading")) {
                         toggleFullScreen()
                     }
