@@ -12,7 +12,7 @@ struct LibraryView: View {
 
     enum Filter: String, CaseIterable, Identifiable {
         case all = "All", unread = "Unread", reading = "Reading", completed = "Completed"
-        case favorites = "Favorites", archived = "Archived", vault = "Highlights & Notes"
+        case favorites = "Favorites", archived = "Archived", history = "Reading History", vault = "Highlights & Notes"
         var id: Self { self }
 
         func includes(_ entry: LibraryArticle) -> Bool {
@@ -24,7 +24,7 @@ struct LibraryView: View {
             case .reading: return entry.lastRead > 0 && !entry.state.completed
             case .completed: return entry.state.completed
             case .favorites: return entry.state.favorite
-            case .archived, .vault: return false
+            case .archived, .history, .vault: return false
             }
         }
     }
@@ -67,7 +67,7 @@ struct LibraryView: View {
                     }
                 } label: { Label(filter == .all ? "All articles" : filter.rawValue, systemImage: "line.3.horizontal.decrease") }
                 Spacer()
-                if filter != .vault {
+                if filter != .vault && filter != .history {
                     Menu {
                         Picker("Sort", selection: $sort) {
                             ForEach(Sort.allCases) { Text($0.rawValue).tag($0) }
@@ -82,7 +82,9 @@ struct LibraryView: View {
                     } label: { Label("Sort and filter tags", systemImage: "arrow.up.arrow.down").labelStyle(.iconOnly) }
                 }
             }.padding(.horizontal, 20).padding(.vertical, 12)
-            if filter == .vault {
+            if filter == .history {
+                ReadingHistory(library: library, open: open, search: search)
+            } else if filter == .vault {
                 if vault.isEmpty {
                     ContentUnavailableView("No highlights or notes", systemImage: "highlighter",
                                            description: Text("Select text or add a note while reading."))
@@ -143,6 +145,53 @@ struct LibraryView: View {
     }
 }
 
+private struct ReadingHistory: View {
+    let library: Library
+    let open: (String) -> Void
+    let search: String
+    @State private var limit = 50
+
+    private var history: [ReadingInterval] {
+        library.intervals.filter {
+            search.isEmpty || title($0).localizedStandardContains(search)
+        }.sorted { $0.start > $1.start }
+    }
+
+    var body: some View {
+        let history = history
+        if history.isEmpty {
+            ContentUnavailableView(search.isEmpty ? "No reading history yet" : "No matching sessions", systemImage: "clock")
+                .frame(maxHeight: .infinity)
+        } else {
+            List {
+                ForEach(history.prefix(limit), id: \.sessionID) { entry in
+                    if library.article(entry.articleID) != nil {
+                        Button { open(entry.articleID) } label: { row(entry) }.buttonStyle(.plain)
+                    } else {
+                        row(entry)
+                    }
+                }
+                if limit < history.count { Button("Show More") { limit += 50 } }
+            }.listStyle(.plain).scrollContentBackground(.hidden)
+        }
+    }
+
+    private func title(_ entry: ReadingInterval) -> String {
+        library.article(entry.articleID)?.article.title ?? "Deleted article"
+    }
+
+    private func row(_ entry: ReadingInterval) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title(entry)).font(.headline).lineLimit(2)
+                Text(entry.start.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text(durationLabel(entry.duration, showSeconds: true)).font(.callout.monospacedDigit()).foregroundStyle(Palette.lime)
+        }.padding(.vertical, 5).contentShape(Rectangle())
+    }
+}
+
 struct ArticleRow: View {
     let entry: LibraryArticle
     var seconds: TimeInterval = 0
@@ -171,7 +220,7 @@ struct ArticleRow: View {
 
     private var metadata: String {
         [entry.article.url?.host ?? entry.article.author, "\(entry.article.minutes) min read",
-         seconds >= 60 ? durationLabel(seconds) + " tracked" : "",
+         seconds >= 1 ? durationLabel(seconds, showSeconds: true) + " tracked" : "",
          entry.position.fraction > 0 && !entry.state.completed ? "\(Int(entry.position.fraction * 100))%" : ""]
             .filter { !$0.isEmpty }.joined(separator: "  ·  ")
     }
@@ -252,9 +301,11 @@ struct ImportView: View {
         .onDisappear { pending?.cancel() }
         .alert("Already in your library", isPresented: Binding(
             get: { duplicate != nil }, set: { if !$0 { duplicate = nil } }
-        )) {
-            Button("Open Article") { if let duplicate { finish(duplicate) } }
+        ), presenting: duplicate) { id in
+            Button("Open Article") { finish(id) }
             Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("You can open the saved copy and edit its content.")
         }
     }
 
@@ -269,7 +320,12 @@ struct ImportView: View {
             do {
                 let entry: Article
                 if mode == .link {
-                    entry = try await ArticleImporter.fetch(ArticleImporter.url(link))
+                    let url = try ArticleImporter.url(link)
+                    if let id = library.existingArticleID(for: url) {
+                        duplicate = id
+                        return
+                    }
+                    entry = try await ArticleImporter.fetch(url)
                 } else {
                     let url = link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : try ArticleImporter.url(link)
                     entry = try ArticleImporter.text(content, title: title, url: url)

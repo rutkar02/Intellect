@@ -44,10 +44,18 @@ struct RootView: View {
     @State private var articleID: String?
     @State private var sheet: Sheet?
     @State private var milestonePulse = 0
+    @AppStorage(SharedImport.key) private var sharedInput: String?
 
-    enum Sheet: String, Identifiable {
-        case save, paste, settings
-        var id: Self { self }
+    enum Sheet: Identifiable {
+        case save, paste, settings, shared(String)
+        var id: String {
+            switch self {
+            case .save: "save"
+            case .paste: "paste"
+            case .settings: "settings"
+            case .shared: "shared"
+            }
+        }
     }
 
     init(library: Library) {
@@ -59,17 +67,15 @@ struct RootView: View {
         navigation
             .tint(Palette.lime)
             .preferredColorScheme(.dark)
-            .sheet(item: $sheet) { item in
+            .sheet(item: $sheet, onDismiss: acceptSharedImport) { item in
                 switch item {
-                case .save, .paste:
-                    ImportView(library: library, initial: item == .paste ? Clipboard.text : "") { id in
-                        section = .library
-                        articleID = id
-                    }
-                case .settings:
-                    SettingsView(library: library, sync: sync)
+                case .save: importSheet("")
+                case .paste: importSheet(Clipboard.text)
+                case .shared(let input): importSheet(input)
+                case .settings: SettingsView(library: library, sync: sync)
                 }
             }
+            .onChange(of: sharedInput, initial: true) { _, _ in acceptSharedImport() }
             .alert("Couldn’t save to the library", isPresented: Binding(
                 get: { library.failure != nil }, set: { if !$0 { library.failure = nil } }
             )) {
@@ -82,7 +88,10 @@ struct RootView: View {
                 if connected { Task { await sync.sync() } }
             }
             .onChange(of: phase) { _, next in
-                if next == .active { Task { await sync.sync() } }
+                if next == .active {
+                    acceptSharedImport()
+                    Task { await sync.sync() }
+                }
             }
             .task {
                 while !Task.isCancelled {
@@ -98,6 +107,19 @@ struct RootView: View {
                     #endif
                 }
             }
+    }
+
+    private func importSheet(_ value: String) -> some View {
+        ImportView(library: library, initial: value) { id in
+            section = .library
+            articleID = id
+        }
+    }
+
+    private func acceptSharedImport() {
+        guard sheet == nil, let sharedInput else { return }
+        sheet = .shared(sharedInput)
+        self.sharedInput = nil
     }
 
     private var unlocked: Int {
@@ -222,8 +244,9 @@ struct Panel<Content: View>: View {
     }
 }
 
-func durationLabel(_ seconds: Double) -> String {
+func durationLabel(_ seconds: Double, showSeconds: Bool = false) -> String {
     let minutes = Int(max(0, seconds) / 60)
+    if showSeconds && minutes == 0 { return "\(Int(max(0, seconds)))s" }
     if minutes < 60 { return "\(minutes)m" }
     if minutes.isMultiple(of: 60) { return "\(minutes / 60)h" }
     return "\(minutes / 60)h \(minutes % 60)m"

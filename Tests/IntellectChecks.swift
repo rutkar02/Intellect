@@ -22,6 +22,13 @@ struct IntellectChecks {
         try await testStoreAndReplication()
         try await testImport()
         try await testReader()
+        if let address = ProcessInfo.processInfo.environment["INTELLECT_TEST_ARTICLE_URL"] {
+            let url = try ArticleImporter.url(address)
+            let article = try await ArticleImporter.fetch(url)
+            try check(article.url == url && !article.title.isEmpty && article.text.count > 300,
+                      "Live public URL returned readable content and retained its source")
+            print("Live public URL import passed.")
+        }
         print("All Intellect checks passed.")
     }
 
@@ -92,7 +99,8 @@ struct IntellectChecks {
         let original = Article(title: "Saved offline", text: "An article saved without a network.", url: x)
         let saved = try first.add(original)
         let duplicate = try first.add(Article(title: "Duplicate", text: "Different extraction", url: alias))
-        try check(saved.id == duplicate.id && duplicate.existing, "X link canonicalization and local duplicates")
+        try check(saved.id == duplicate.id && duplicate.existing && first.existingArticleID(for: alias) == saved.id,
+                  "X link canonicalization and offline duplicate lookup")
         let id = saved.id
         first.setPosition(id, Position(block: 7, offset: 0.5, fraction: 0.28))
         first.addAnnotation(Annotation(articleID: id, quote: "An article", note: "Worth revisiting", block: 1, start: 0, end: 10))
@@ -160,7 +168,8 @@ struct IntellectChecks {
         try await Replication.run(store: recovered, transport: remote, connection: connection)
         try check(recovered.article(id) == nil && close(recovered.statistics().lifetime, 165), "Fresh install restores history and tombstones")
         let reimported = try recovered.add(original)
-        try check(!reimported.existing && reimported.id != id, "Intentional re-import creates a new copy")
+        try check(!reimported.existing && reimported.id != id && recovered.existingArticleID(for: alias) == reimported.id,
+                  "Intentional re-import creates a new copy")
         do {
             try first.bind(account: "another account")
             throw CheckFailure(label: "Unexpected reassociation")
@@ -205,11 +214,12 @@ struct IntellectChecks {
         let tracker = ReadingTracker(articleID: saved.id, library: library)
         var ready = false
         var positions: [Position] = []
+        var selection: ReaderSelection?
         let host = ReaderWeb(entry: library.article(saved.id)!, preferences: library.preferences,
                              annotations: library.annotations(for: saved.id), ready: {
             ready = $0
             tracker.setReady($0)
-        }, position: { positions.append($0) }, selection: { _ in }, interaction: { tracker.interact() })
+        }, position: { positions.append($0) }, selection: { selection = $0 }, interaction: { tracker.interact() })
         let coordinator = host.makeCoordinator()
         let web = host.makeWeb(coordinator)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 500),
@@ -252,6 +262,21 @@ struct IntellectChecks {
             try await Task.sleep(for: .milliseconds(100))
         }
         try check(positions.last?.character != nil && (positions.last?.block ?? 0) >= 8, "Scroll bridge returns a portable text anchor")
+
+        _ = try await web.callAsyncJavaScript("""
+            const range = document.createRange(), selection = getSelection();
+            const eighth = document.getElementById('b8'), ninth = document.getElementById('b9');
+            range.setStart(eighth.lastChild, eighth.lastChild.length - 12);
+            range.setEnd(ninth.firstChild, 11);
+            selection.removeAllRanges();
+            selection.addRange(range);
+            document.dispatchEvent(new Event('selectionchange'));
+            """, arguments: [:], in: nil, contentWorld: .defaultClient)
+        for _ in 0..<20 {
+            if selection?.spans.count == 2 { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try check(selection?.spans.map(\.block) == [8, 9], "A multi-paragraph selection produces one anchor per paragraph")
 
         tracker.setVisible(true)
         try await Task.sleep(for: .milliseconds(710))

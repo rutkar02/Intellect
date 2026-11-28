@@ -3,9 +3,7 @@ import WebKit
 
 struct ReaderSelection: Equatable {
     let quote: String
-    let block: Int?
-    let start: Int?
-    let end: Int?
+    let spans: [HighlightSpan]
 }
 
 struct ReaderWeb {
@@ -29,7 +27,7 @@ struct ReaderWeb {
         let web = WKWebView(frame: .zero, configuration: configuration)
         web.navigationDelegate = coordinator
         #if os(macOS)
-        web.setValue(false, forKey: "drawsBackground")
+        web.underPageBackgroundColor = NSColor(red: 0.09, green: 0.10, blue: 0.09, alpha: 1)
         #else
         web.isOpaque = false
         web.backgroundColor = .clear
@@ -140,9 +138,12 @@ struct ReaderWeb {
                 parent.interaction()
             case "selection":
                 let quote = data["quote"] as? String ?? ""
-                parent.selection(quote.isEmpty ? nil : ReaderSelection(
-                    quote: quote, block: data["block"] as? Int, start: data["start"] as? Int, end: data["end"] as? Int
-                ))
+                let spans = (data["spans"] as? [[String: Any]] ?? []).compactMap { value -> HighlightSpan? in
+                    guard let block = value["block"] as? Int, let start = value["start"] as? Int,
+                          let end = value["end"] as? Int, let quote = value["quote"] as? String else { return nil }
+                    return HighlightSpan(block: block, start: start, end: end, quote: quote)
+                }
+                parent.selection(quote.isEmpty ? nil : ReaderSelection(quote: quote, spans: spans))
             default: break
             }
         }
@@ -157,11 +158,17 @@ struct ReaderWeb {
 
     private static func marked(_ text: String, block: Int, annotations: [Annotation]) -> String {
         let value = text as NSString
-        let ranges = annotations.compactMap { item -> NSRange? in
-            guard item.block == block, let start = item.start, let end = item.end,
-                  start >= 0, end > start, end <= value.length else { return nil }
-            let range = NSRange(location: start, length: end - start)
-            return value.substring(with: range) == item.quote ? range : nil
+        let spans = annotations.flatMap { item -> [HighlightSpan] in
+            if let spans = item.spans { return spans }
+            if let block = item.block, let start = item.start, let end = item.end {
+                return [HighlightSpan(block: block, start: start, end: end, quote: item.quote)]
+            }
+            return []
+        }
+        let ranges = spans.compactMap { span -> NSRange? in
+            guard span.block == block, span.start >= 0, span.end > span.start, span.end <= value.length else { return nil }
+            let range = NSRange(location: span.start, length: span.end - span.start)
+            return value.substring(with: range) == span.quote ? range : nil
         }.sorted { $0.location < $1.location }
         var merged: [NSRange] = []
         for range in ranges {
@@ -283,17 +290,26 @@ struct ReaderWeb {
         const quote = selection?.toString().slice(0, 5000) || '';
         const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
         const parent = node => (node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement)?.closest('p[id]');
-        const item = parent(range?.startContainer);
-        const data = {type:'selection', quote};
-        if (item && item === parent(range.endContainer) && selection.toString().length === quote.length) {
-          const prefix = document.createRange();
-          prefix.selectNodeContents(item);
-          prefix.setEnd(range.startContainer, range.startOffset);
-          data.block = Number(item.id.slice(1));
-          data.start = prefix.toString().length;
-          data.end = data.start + quote.length;
+        const first = parent(range?.startContainer);
+        const last = parent(range?.endContainer);
+        const spans = [];
+        if (quote && first && last && selection.toString().length === quote.length) {
+          const start = Number(first.id.slice(1)), end = Number(last.id.slice(1));
+          for (const item of blocks.slice(start, end + 1)) {
+            const partial = document.createRange();
+            partial.selectNodeContents(item);
+            if (item === first) partial.setStart(range.startContainer, range.startOffset);
+            if (item === last) partial.setEnd(range.endContainer, range.endOffset);
+            const quote = partial.toString();
+            if (!quote) continue;
+            const prefix = document.createRange();
+            prefix.selectNodeContents(item);
+            prefix.setEnd(partial.startContainer, partial.startOffset);
+            const start = prefix.toString().length;
+            spans.push({block: Number(item.id.slice(1)), start, end: start + quote.length, quote});
+          }
         }
-        bridge.postMessage(data);
+        bridge.postMessage({type:'selection', quote, spans});
       };
       addEventListener('pointerdown', activity);
       addEventListener('wheel', activity, {passive:true});

@@ -58,7 +58,7 @@ struct ReaderScreen: View {
                         Button("Resume tracking", systemImage: "play.circle") { tracker.interact() }
                             .buttonStyle(.plain).foregroundStyle(Palette.lime)
                     } else {
-                        Label(durationLabel(library.statistics().articleTimes[entry.id, default: 0]) + " tracked", systemImage: "clock")
+                        Label(durationLabel(library.statistics().articleTimes[entry.id, default: 0], showSeconds: true) + " tracked", systemImage: "clock")
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -161,8 +161,7 @@ struct ReaderScreen: View {
 
     private func addNote(_ selection: ReaderSelection?, text: String) {
         library.addAnnotation(Annotation(articleID: entry.id, quote: selection?.quote ?? "",
-                                         note: String(text.prefix(40_000)), block: selection?.block,
-                                         start: selection?.start, end: selection?.end))
+                                         note: String(text.prefix(40_000)), spans: selection?.spans))
         self.selection = nil
     }
 

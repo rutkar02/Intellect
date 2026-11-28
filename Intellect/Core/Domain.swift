@@ -30,6 +30,13 @@ struct ArticleState: Codable, Equatable {
     var completed = false
 }
 
+struct HighlightSpan: Codable, Equatable {
+    let block: Int
+    let start: Int
+    let end: Int
+    let quote: String
+}
+
 struct Annotation: Codable, Equatable {
     var articleID: String
     var quote: String
@@ -37,6 +44,7 @@ struct Annotation: Codable, Equatable {
     var block: Int?
     var start: Int?
     var end: Int?
+    var spans: [HighlightSpan]? = nil
     var created = Date()
 }
 

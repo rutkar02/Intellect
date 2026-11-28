@@ -100,16 +100,25 @@ final class Library {
         }.sorted { $0.value.created > $1.value.created }
     }
 
+    func existingArticleID(for url: URL) -> String? {
+        let key = availableArticleKey(base: ArticleIdentity.key(url: url, text: ""))
+        return article(key) == nil ? nil : key
+    }
+
     func add(_ article: Article) throws -> (id: String, existing: Bool) {
-        let baseID = ArticleIdentity.key(url: article.url, text: article.text)
-        var id = baseID
-        // An explicit re-import can start a new copy without reviving a deleted copy on another device.
-        while let existing = records[id] {
-            if !existing.deleted { return (id, true) }
-            id = baseID + "-\(existing.version)-\(existing.writer)"
-        }
+        let id = availableArticleKey(base: ArticleIdentity.key(url: article.url, text: article.text))
+        if records[id] != nil { return (id, true) }
         try write(make(id, .article(article)))
         return (id, false)
+    }
+
+    private func availableArticleKey(base: String) -> String {
+        var id = base
+        // An explicit re-import can start a new copy without reviving a deleted copy on another device.
+        while let record = records[id], record.deleted {
+            id = base + "-\(record.version)-\(record.writer)"
+        }
+        return id
     }
 
     func update(_ id: String, article: Article) {

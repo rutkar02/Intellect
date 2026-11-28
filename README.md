@@ -25,9 +25,11 @@ The first sync merges anything already saved and downloads the other device’s 
 ## Import and read
 
 - Copy a link in X, Safari, or a newsletter. In Intellect use **+ → Import from Clipboard**, or paste into **Save Article**. On Mac, **⇧⌘V** imports the clipboard and **⌘N** opens Save Article.
-- The importer uses public HTML and metadata. When X or another site requires sign-in, restricts access, or renders the article after login, open the original and paste the text you can access. For an X thread, paste the thread as one article and include its original URL. A native share extension is omitted in this build, so the clipboard route works with Personal Team signing.
+- The importer uses public HTML and metadata. When X or another site requires sign-in, restricts access, or renders the article after login, open the original and paste the text you can access. For an X thread, paste the thread as one article and include its original URL. The clipboard route works with Personal Team signing.
+- To add Intellect to the iPhone Share Sheet, create a shortcut named **Save to Intellect** with one action, **Review Intellect Import**. In its details, enable **Show in Share Sheet**, choose **URLs** and **Text** as accepted inputs, and set the action’s input to **Shortcut Input**. The shortcut opens Intellect with the shared content prefilled for review. [Apple’s Share Sheet shortcut guide](https://support.apple.com/guide/shortcuts/launch-a-shortcut-from-another-app-apd163eb9f95/ios)
 - Scroll or tap to reset the inactivity timer. Change its threshold or the daily goal in Settings. On Mac, **⌘[** leaves the reader, **⇧⌘Return** toggles completion and **⌃⌘F** toggles full screen.
-- Select a passage and press **Highlight**, or use **Add Note**. A selection within a paragraph can be marked inline and a selection spanning paragraphs is saved as a quote in the vault. Edits that change highlighted text can leave its stored quote in the vault without an inline mark.
+- Select a passage and press **Highlight**, or use **Add Note**. Highlights are saved inline and as quotes in the vault. Edits to a highlighted passage can leave its quote in the vault without an inline mark.
+- **Library → Reading History** lists saved sessions, including sessions for deleted articles.
 - Settings exports a complete portable JSON snapshot, readable Markdown articles and notes, and CSV with raw and merged reading intervals.
 
 ## Architecture and measurement
@@ -43,4 +45,12 @@ The first sync merges anything already saved and downloads the other device’s 
 Scripts/check.sh
 ```
 
-The check script builds for macOS and unsigned iOS hardware, then checks time aggregation, timer math, persistence, sync retries and conflicts, and HTML extraction. For an installed iOS runtime, choose a simulator in Xcode and use **Run**. To run the SQL migration test with local PostgreSQL in WebAssembly, see [Tests/migration.mjs](Tests/migration.mjs).
+The check script verifies time aggregation, timer math, persistence, sync retries and conflicts, HTML extraction, and WebKit reader restoration. It then builds for macOS and unsigned iOS hardware. Run with `--core-only` to skip the app builds. Set `INTELLECT_TEST_ARTICLE_URL` to exercise anonymous URL import against a public article. To run on a simulator, install an iOS runtime in Xcode Settings → Components, then choose a simulator and press **Run**.
+
+The optional migration test uses a temporary PostgreSQL runtime and needs no Supabase account.
+
+```sh
+test_dir=$(mktemp -d)
+npm install --prefix "$test_dir" --no-save --ignore-scripts @electric-sql/pglite
+PGLITE_MODULE="$test_dir/node_modules/@electric-sql/pglite/dist/index.js" node Tests/migration.mjs
+```
