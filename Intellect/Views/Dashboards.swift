@@ -10,24 +10,7 @@ struct TodayView: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { timeline in
             let stats = library.statistics(now: timeline.date)
-            let goal = Double(library.preferences.goal) * 60
-            let ratio = stats.today / goal
             DashboardLayout {
-                Text(timeline.date.formatted(.dateTime.weekday(.wide).month(.wide).day()))
-                    .font(.system(.title2, design: .serif, weight: .semibold))
-                    .foregroundStyle(Palette.lime)
-                    .accessibilityAddTraits(.isHeader)
-                Panel {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 32) { ring(ratio, time: stats.today); daily(stats, goal: goal) }
-                        VStack(alignment: .leading, spacing: 20) { ring(ratio, time: stats.today); daily(stats, goal: goal) }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
-                }
-                HStack(spacing: 12) {
-                    Metric(title: "Current streak", value: "\(stats.streak) days", icon: "flame")
-                    Metric(title: "Lifetime reading", value: durationLabel(stats.lifetime), icon: "infinity")
-                }
                 let saved = library.articles.filter { !$0.state.archived && !$0.state.completed }
                 if let recent = saved.filter({ $0.lastRead > 0 }).max(by: { $0.lastRead < $1.lastRead }) {
                     Panel {
@@ -53,36 +36,6 @@ struct TodayView: View {
                 #endif
             }
         }
-    }
-
-    private func ring(_ ratio: Double, time: TimeInterval) -> some View {
-        ZStack {
-            Circle().stroke(Palette.lime.opacity(0.13), lineWidth: 12)
-            if ratio > 0 {
-                Circle().trim(from: 0, to: min(1, ratio))
-                    .stroke(Palette.lime.gradient, style: StrokeStyle(lineWidth: 12, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                    .animation(.easeOut(duration: 0.45), value: ratio)
-            }
-            VStack(spacing: 0) {
-                Text(durationLabel(time)).font(.title2.monospacedDigit().weight(.semibold)).lineLimit(1).minimumScaleFactor(0.65)
-                Text("today").font(.caption).foregroundStyle(.secondary)
-            }.padding(13)
-        }
-        .frame(width: 112, height: 112).padding(6).accessibilityHidden(true)
-    }
-
-    private func daily(_ stats: Statistics, goal: TimeInterval) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Daily reading goal").font(.headline)
-            Text(stats.today >= goal ? "Goal reached" : "\(durationLabel(stats.today)) of \(durationLabel(goal))")
-                .font(.title2.weight(.semibold))
-            if stats.today >= goal {
-                Text("\(durationLabel(stats.today)) read today").foregroundStyle(.secondary).font(.subheadline)
-            } else {
-                Text("\(Int(stats.today / goal * 100))% complete").foregroundStyle(.secondary).font(.subheadline)
-            }
-        }.fixedSize(horizontal: true, vertical: false)
     }
 }
 
@@ -171,7 +124,24 @@ struct InsightsView: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { timeline in
             let stats = library.statistics(now: timeline.date)
+            let goal = Double(library.preferences.goal) * 60
+            let ratio = stats.today / goal
             DashboardLayout {
+                Text(timeline.date.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+                    .font(.system(.title2, design: .serif, weight: .semibold))
+                    .foregroundStyle(Palette.lime)
+                    .accessibilityAddTraits(.isHeader)
+                Panel {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 32) { ring(ratio, time: stats.today); daily(stats, goal: goal) }
+                        VStack(alignment: .leading, spacing: 20) { ring(ratio, time: stats.today); daily(stats, goal: goal) }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
+                }
+                HStack(spacing: 12) {
+                    Metric(title: "Current streak", value: stats.streak == 1 ? "1 day" : "\(stats.streak) days", icon: "flame")
+                    Metric(title: "Lifetime reading", value: durationLabel(stats.lifetime), icon: "infinity")
+                }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 12)], spacing: 12) {
                     Metric(title: "This week", value: durationLabel(stats.total(.weekOfYear)), icon: "calendar")
                     Metric(title: "This month", value: durationLabel(stats.total(.month)), icon: "calendar")
@@ -208,6 +178,36 @@ struct InsightsView: View {
                 }
             }
         }
+    }
+
+    private func ring(_ ratio: Double, time: TimeInterval) -> some View {
+        ZStack {
+            Circle().stroke(Palette.lime.opacity(0.13), lineWidth: 12)
+            if ratio > 0 {
+                Circle().trim(from: 0, to: min(1, ratio))
+                    .stroke(Palette.lime.gradient, style: StrokeStyle(lineWidth: 12, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .animation(.easeOut(duration: 0.45), value: ratio)
+            }
+            VStack(spacing: 0) {
+                Text(durationLabel(time)).font(.title2.monospacedDigit().weight(.semibold)).lineLimit(1).minimumScaleFactor(0.65)
+                Text("today").font(.caption).foregroundStyle(.secondary)
+            }.padding(13)
+        }
+        .frame(width: 112, height: 112).padding(6).accessibilityHidden(true)
+    }
+
+    private func daily(_ stats: Statistics, goal: TimeInterval) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Daily reading goal").font(.headline)
+            Text(stats.today >= goal ? "Goal reached" : "\(durationLabel(stats.today)) of \(durationLabel(goal))")
+                .font(.title2.weight(.semibold))
+            if stats.today >= goal {
+                Text("\(durationLabel(stats.today)) read today").foregroundStyle(.secondary).font(.subheadline)
+            } else {
+                Text("\(Int(stats.today / goal * 100))% complete").foregroundStyle(.secondary).font(.subheadline)
+            }
+        }.fixedSize(horizontal: true, vertical: false)
     }
 
     private func buckets(_ stats: Statistics) -> [Bucket] {
