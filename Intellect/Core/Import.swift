@@ -54,7 +54,8 @@ enum ImportError: LocalizedError {
         let origin = response.url ?? source
         let result = try await parser.parse(html, social: isSocial(origin))
         guard result["limited"] as? Bool != true else { throw ImportError.limited }
-        var article = try text(result["text"] as? String ?? "", title: result["title"] as? String ?? "", url: source)
+        guard let body = result["text"] as? String, !body.isEmpty else { throw ImportError.unavailable }
+        var article = try text(body, title: result["title"] as? String ?? "", url: source)
         guard !article.needsImportRepair else { throw ImportError.unavailable }
         article.author = String((result["author"] as? String ?? "").prefix(200))
         if let raw = result["cover"] as? String, !raw.isEmpty,
@@ -227,8 +228,9 @@ enum ImportError: LocalizedError {
       root.querySelector('[rel=author],[itemprop=author]')?.textContent);
     const cover = meta('og:image', 'twitter:image');
     if (/subscribe to continue|sign in to continue|log in to continue|just a moment/i.test(title)) return {limited: true};
+    const accessNotice = /subscribe to (continue reading|read (this|the full))|sign in to (continue reading|read the full)|already a subscriber/i;
     const visible = clean(root.querySelector('article,main')?.textContent).slice(-4000);
-    if (!social && /subscribe to (continue reading|read (this|the full))|sign in to (continue reading|read the full)|already a subscriber/i.test(visible)) {
+    if (!social && accessNotice.test(visible)) {
       return {limited: true};
     }
     root.querySelectorAll('script,style,noscript,svg,nav,header,footer,aside,form,dialog,[hidden],[aria-hidden=true],[style*="display:none"],[style*="display: none"],[style*="visibility:hidden"]').forEach(node => node.remove());
@@ -241,6 +243,41 @@ enum ImportError: LocalizedError {
         return (node.nodeName === 'LI' ? '• ' : '') + clean(node.textContent);
       }).filter(value => value.length > 1);
     }
+    function breakSeparatedBlocks(candidate) {
+      const chunks = [];
+      const walker = document.createTreeWalker(candidate, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (node.nodeType === Node.TEXT_NODE) chunks.push(node.textContent.replace(/\s+/g, ' '));
+        else if (node.nodeName === 'BR') chunks.push('\n');
+        else if (node.matches('p,div,blockquote,h2,h3,h4,li,hr')) chunks.push('\n\n');
+      }
+      return chunks.join('').split(/\n(?:[ \t]*\n)+/).map(part =>
+        part.split('\n').map(clean).filter(Boolean).join('\n')
+      ).filter(Boolean);
+    }
+    function legacyBlocks(candidates) {
+      const breakCounts = new Map();
+      for (const node of root.querySelectorAll('br')) {
+        if (node.parentElement) breakCounts.set(node.parentElement, (breakCounts.get(node.parentElement) || 0) + 1);
+      }
+      const containers = new Set([...candidates, ...root.querySelectorAll('td')]);
+      for (const [parent, count] of breakCounts) {
+        if (count >= 4) containers.add(parent);
+      }
+      let best = [], bestScore = 0;
+      for (const candidate of containers) {
+        if (candidate.querySelectorAll('br').length < 4) continue;
+        const parts = breakSeparatedBlocks(candidate);
+        const length = parts.join(' ').length;
+        const links = Array.from(candidate.querySelectorAll('a')).reduce((sum, link) => sum + clean(link.textContent).length, 0);
+        const score = length - 3 * links;
+        if (parts.length >= 2 && length >= 150 && score > bestScore) {
+          best = parts;
+          bestScore = score;
+        }
+      }
+      return best;
+    }
     const candidates = Array.from(root.querySelectorAll('article,main,[role=main],[itemprop=articleBody]'));
     const primary = candidates.map(candidate => {
       const parts = blocks(candidate);
@@ -251,9 +288,12 @@ enum ImportError: LocalizedError {
     let parts = primary?.parts || [];
     if (!social && parts.join(' ').length < 150) {
       const generic = blocks(root);
-      if (generic.join(' ').length >= 150) parts = generic;
+      const legacy = legacyBlocks(candidates);
+      if (legacy.join(' ').length > generic.join(' ').length) parts = legacy;
+      else if (generic.join(' ').length >= 150) parts = generic;
     }
     const text = parts.filter((part,index) => index === 0 || part !== parts[index-1]).join('\n\n');
+    if (!social && accessNotice.test(clean(text).slice(-4000))) return {limited: true};
     if ((!social && text.length < 100) || (social && (!text || /javascript is not available|something went wrong/i.test(text)))) {
       return {limited: social};
     }

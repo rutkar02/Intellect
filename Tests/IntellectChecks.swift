@@ -36,6 +36,13 @@ struct IntellectChecks {
                 try await testReader(article: article)
                 print("Jack Clark’s X article imported and rendered in the Mac reader.")
             }
+            if url.host == "paulgraham.com", url.path == "/greatwork.html" {
+                let words = article.text.split(whereSeparator: \.isWhitespace).count
+                try check(article.title == "How to Do Great Work" && words > 11_000 &&
+                          article.text.components(separatedBy: "\n\n").count > 200,
+                          "Paul Graham’s essay imports with its full body and paragraph breaks")
+                print("How to Do Great Work imported with \(words.formatted()) words.")
+            }
             print("Live public URL import passed.")
         }
         print("All Intellect checks passed.")
@@ -199,6 +206,22 @@ struct IntellectChecks {
                   parsed["cover"] as? String == "/cover.jpg", "HTML metadata extracted")
         let text = parsed["text"] as? String ?? ""
         try check(text.contains("A second paragraph") && !text.contains("Menu") && !text.contains("never executes"), "Page chrome and scripts are removed")
+        let legacy = try await HTMLExtractor().parse("""
+          <title>A legacy essay</title><table><tr>
+          <td><a href="/">Home</a><br><br><a href="/essays">Essays</a><br><br></td>
+          <td><font>July 2023<br><br>
+          The first paragraph is ordinary text with <em>inline emphasis</em> and source wrapping
+          inside the same paragraph.<br> <br>
+          The second paragraph continues the essay. It is long enough to be content rather than a menu.
+          <br><br>End of essay.</font></td>
+          </tr></table>
+          """, social: false)
+        let legacyText = legacy["text"] as? String ?? ""
+        try check(legacy["title"] as? String == "A legacy essay" &&
+                  legacyText.components(separatedBy: "\n\n").count == 4 &&
+                  legacyText.contains("inline emphasis and source wrapping inside") &&
+                  legacyText.hasSuffix("End of essay.") && !legacyText.contains("Home"),
+                  "Legacy table layouts keep paragraphs while excluding the navigation cell")
         let limited = try await HTMLExtractor().parse("""
           <script type="application/ld+json">{"@graph":[{"isAccessibleForFree":false}]}</script>
           <article><p>A paid article body.</p></article>
