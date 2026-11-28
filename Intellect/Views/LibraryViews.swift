@@ -112,24 +112,34 @@ struct LibraryView: View {
                 }.frame(maxHeight: .infinity)
             } else {
                 let times = library.statistics().articleTimes
-                List(visible) { entry in
-                    Button { open(entry.id) } label: {
-                        ArticleRow(entry: entry, seconds: times[entry.id, default: 0])
-                    }
-                    .buttonStyle(.plain)
-                    .contextMenu {
-                        Button(entry.state.favorite ? "Remove Favorite" : "Favorite", systemImage: "star") {
-                            var state = entry.state
-                            state.favorite.toggle()
-                            library.setState(entry.id, state)
+                List {
+                    ForEach(visible) { entry in
+                        Button { open(entry.id) } label: {
+                            ArticleRow(entry: entry, seconds: times[entry.id, default: 0])
                         }
-                        Button(entry.state.archived ? "Unarchive" : "Archive", systemImage: "archivebox") {
-                            var state = entry.state
-                            state.archived.toggle()
-                            library.setState(entry.id, state)
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button(entry.state.favorite ? "Remove Favorite" : "Favorite", systemImage: "star") {
+                                var state = entry.state
+                                state.favorite.toggle()
+                                library.setState(entry.id, state)
+                            }
+                            Button(entry.state.archived ? "Unarchive" : "Archive", systemImage: "archivebox") {
+                                var state = entry.state
+                                state.archived.toggle()
+                                library.setState(entry.id, state)
+                            }
+                            Button("Delete", systemImage: "trash", role: .destructive) { deleting = entry }
                         }
-                        Button("Delete", systemImage: "trash", role: .destructive) { deleting = entry }
                     }
+                    Button("Save Article", systemImage: "plus", action: add)
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.circle)
+                        .controlSize(.large)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .listRowSeparator(.hidden)
                 }.listStyle(.plain).scrollContentBackground(.hidden)
             }
         }
