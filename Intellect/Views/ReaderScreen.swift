@@ -80,7 +80,7 @@ struct ReaderScreen: View {
                         #endif
                     }
                     #if os(iOS)
-                    .ignoresSafeArea(.container, edges: isFullScreen ? [.top, .horizontal] : [])
+                    .ignoresSafeArea(.container, edges: isFullScreen ? .all : [])
                     .accessibilityAction(named: Text(isFullScreen ? "Show reading controls" : "Enter full-screen reading")) {
                         toggleFullScreen()
                     }
