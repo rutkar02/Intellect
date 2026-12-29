@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -5,6 +6,7 @@ struct SettingsView: View {
     let library: Library
     let sync: SyncController
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.webAuthenticationSession) private var webAuthenticationSession
     @State private var url = ""
     @State private var key = ""
     @State private var email = ""
@@ -36,6 +38,9 @@ struct SettingsView: View {
                         Button("Sign Out", role: .destructive) { sync.disconnect(); password = "" }.disabled(sync.busy)
                     }
                     if !sync.connected || sync.problem != nil {
+                        if sync.canSignInWithGoogle {
+                            Button("Continue with Google") { loginWithGoogle() }.disabled(sync.busy)
+                        }
                         if showLogin {
                             TextField("Project URL", text: $url)
                             TextField("Publishable key", text: $key)
@@ -43,7 +48,9 @@ struct SettingsView: View {
                             SecureField("Password", text: $password)
                             Button("Sign In") { login() }.disabled(sync.busy || [url, key, email, password].contains(where: \.isEmpty))
                         } else {
-                            Button(sync.connected ? "Sign In Again…" : "Connect Supabase…") { showLogin = true }
+                            Button(sync.canSignInWithGoogle ? "Use Your Own Supabase Project…" : "Connect Supabase…") {
+                                showLogin = true
+                            }.disabled(sync.busy)
                         }
                     }
                     if sync.busy { ProgressView() }
@@ -79,6 +86,23 @@ struct SettingsView: View {
                 password = ""
                 showLogin = false
                 await sync.sync()
+            } catch { issue = error.localizedDescription }
+        }
+    }
+
+    private func loginWithGoogle() {
+        Task {
+            do {
+                try await sync.signInWithGoogle { url in
+                    try await webAuthenticationSession.authenticate(using: url, callbackURLScheme: GoogleSignIn.callbackScheme)
+                }
+                password = ""
+                showLogin = false
+                await sync.sync()
+            } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
+                return
+            } catch is CancellationError {
+                return
             } catch { issue = error.localizedDescription }
         }
     }

@@ -4,6 +4,8 @@ Intellect is a native personal reading library for iOS 17+ and macOS 14+. Save a
 
 The logo uses the [Phosphor Spiral](https://icon-sets.iconify.design/ph/spiral/) under its [MIT license](Intellect/Assets.xcassets/PhosphorLicense.dataset/LICENSE.txt).
 
+[Download Intellect for Mac](https://github.com/rutkar02/Intellect/releases) · [Privacy policy](https://rutkar02.github.io/Intellect/privacy.html)
+
 ## Open source
 
 Intellect is available under the [MIT License](LICENSE). Contributions and bug reports are welcome.
@@ -22,11 +24,24 @@ For iPhone:
 
 ## Connect both devices
 
+In a build configured for hosted sync, open **Settings → Sync → Continue with Google** and choose the same Google account on your Mac and iPhone. Intellect starts syncing after sign-in. Saving and reading on one device works without an account.
+
+### Use your own Supabase project
+
 1. Create one Free project in [Supabase](https://supabase.com/dashboard). Open its **SQL Editor**, paste [the migration](supabase/migrations/202611280001_intellect.sql), and run it. The migration creates the sync table, authenticated write function, and owner-only read policy.
 2. In **Authentication → Users**, add your personal email and a unique password, with auto-confirm enabled. Keep email/password authentication enabled and disable public sign-ups in the Auth settings.
 3. Copy your project’s `https://<reference>.supabase.co` URL and its `sb_publishable_…` key from the project’s **Connect** panel. On each device, use **Intellect → Settings → Connect Supabase** and enter the project URL, publishable key, and the same personal account. Enter your password directly in Intellect.
 
 The first sync merges anything already saved and downloads the other device’s data. Sync runs on app activation and every 15 seconds in the foreground. For a handoff, leave the reader or switch focus to flush the last interval, and use **Sync Now** if you need immediate transfer. A newly opened reader uses the latest synced location. Signing out keeps the local library, which stays associated with its original Supabase account. After reinstalling, sign back into that account to recover previously synced data. If a Free project gets paused, restore it in the [Supabase dashboard](https://supabase.com/docs/guides/deployment/going-into-prod). Local reading and queued edits continue while the server is offline.
+
+### Configure a hosted build
+
+1. Create a dedicated Supabase project for the distributed app and apply the [sync migration](supabase/migrations/202611280001_intellect.sql). Keep row-level security enabled and allow new users to sign up. The migration scopes sync reads and writes to the signed-in user.
+2. In Google Auth Platform, create a **Web application** OAuth client. Use the Supabase Google provider callback (`https://<project-ref>.supabase.co/auth/v1/callback`) as the Google client's authorized redirect URI. Set the intended Google OAuth audience and put the client ID and secret in **Supabase → Authentication → Sign In / Providers → Google**. Follow the [Supabase Google setup guide](https://supabase.com/docs/guides/auth/social-sign-in/auth-google).
+3. Add `app.personal.intellect.oauth://callback` to the [Supabase redirect allow list](https://supabase.com/docs/guides/auth/redirect-urls).
+4. Pass the same public values when building for Mac and iPhone: `INTELLECT_HOSTED_SUPABASE_URL=https://<project-ref>.supabase.co` and `INTELLECT_HOSTED_SUPABASE_KEY=sb_publishable_…`. These are Xcode build settings. Only the publishable key belongs in the app bundle. Keep the Google client secret and Supabase admin keys in their respective dashboards or secret stores.
+
+Before distributing a hosted build, sign in on both platforms with the same account and verify a saved article appears on the second device. A library already linked to a self-hosted account stays linked to that account.
 
 ## Import and read
 

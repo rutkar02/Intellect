@@ -19,6 +19,7 @@ struct IntellectChecks {
     static func main() async throws {
         try testStatistics()
         try testReadingClock()
+        try testGoogleCallback()
         try await testStoreAndReplication()
         try await testImport()
         try testXImportAndRepair()
@@ -54,6 +55,21 @@ struct IntellectChecks {
             print("Live public URL import passed.")
         }
         print("All Intellect checks passed.")
+    }
+
+    static func testGoogleCallback() throws {
+        let project = try Project(url: "https://intellect-tests.supabase.co", key: "sb_publishable_test_key")
+        let signIn = try GoogleSignIn(project: project)
+        let callback = "\(GoogleSignIn.callbackScheme)://callback"
+        let code = try signIn.code(from: URL(string: "\(callback)?code=test-code#")!)
+        try check(code == "test-code", "Google callback accepts an iPhone redirect with a trailing fragment")
+
+        for suffix in ["#code=wrong", "?code=first&code=second", "?error=access_denied&code=unexpected"] {
+            do {
+                _ = try signIn.code(from: URL(string: callback + suffix)!)
+                throw CheckFailure(label: "Google callback must contain one query code and no provider error")
+            } catch SyncError.googleSignInFailed {}
+        }
     }
 
     static func testStatistics() throws {

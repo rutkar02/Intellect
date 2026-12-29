@@ -1,18 +1,22 @@
+import CryptoKit
 import Foundation
 import Observation
 import Security
 
 enum SyncError: LocalizedError {
     case invalidProject, invalidCredentials, differentAccount, unreadableResponse, keychain(OSStatus), http(Int)
+    case googleUnavailable, googleSignInFailed
 
     var errorDescription: String? {
         switch self {
         case .invalidProject: "Enter a Supabase project URL and its publishable key."
-        case .invalidCredentials: "Sign in again with your personal Supabase account."
+        case .invalidCredentials: "Sign in again to reconnect sync."
         case .differentAccount: "This library is linked to a different Supabase account or project."
         case .unreadableResponse: "The server returned an unreadable sync response."
         case .keychain(let status): "Keychain error (\(status))."
         case .http(let status): "Supabase returned HTTP \(status)."
+        case .googleUnavailable: "Google sync is unavailable in this build."
+        case .googleSignInFailed: "Couldn’t complete Google sign-in. Please try again."
         }
     }
 }
@@ -37,6 +41,60 @@ struct Project: Codable, Equatable {
         guard let normalized = parts.url else { throw SyncError.invalidProject }
         self.url = normalized
         self.key = key
+    }
+}
+
+struct GoogleSignIn {
+    static let callbackScheme = "app.personal.intellect.oauth"
+    private static let callbackHost = "callback"
+    private static let callbackURL = "\(callbackScheme)://\(callbackHost)"
+
+    static var hostedProject: Project? {
+        guard let url = Bundle.main.object(forInfoDictionaryKey: "IntellectHostedSupabaseURL") as? String,
+              let key = Bundle.main.object(forInfoDictionaryKey: "IntellectHostedSupabaseKey") as? String else { return nil }
+        return try? Project(url: url, key: key)
+    }
+
+    let authorizeURL: URL
+    let verifier: String
+
+    init(project: Project) throws {
+        var random = [UInt8](repeating: 0, count: 32)
+        guard SecRandomCopyBytes(kSecRandomDefault, random.count, &random) == errSecSuccess else {
+            throw SyncError.googleSignInFailed
+        }
+        let verifier = Self.base64URL(Data(random))
+        self.verifier = verifier
+        let challenge = Self.base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
+        authorizeURL = project.url.appending(path: "auth/v1/authorize").appending(queryItems: [
+            .init(name: "provider", value: "google"),
+            .init(name: "redirect_to", value: Self.callbackURL),
+            .init(name: "code_challenge", value: challenge),
+            .init(name: "code_challenge_method", value: "s256"),
+            .init(name: "prompt", value: "select_account")
+        ])
+    }
+
+    func code(from callback: URL) throws -> String {
+        let parts = URLComponents(url: callback, resolvingAgainstBaseURL: false)
+        // Some browsers append a fragment during the redirect. PKCE only uses the query code.
+        let items = parts?.queryItems ?? []
+        let codes = items.filter { $0.name == "code" }
+        guard parts?.scheme?.lowercased() == Self.callbackScheme, parts?.host?.lowercased() == Self.callbackHost,
+              let path = parts?.path, path.isEmpty || path == "/",
+              parts?.user == nil, parts?.password == nil, parts?.port == nil,
+              !items.contains(where: { $0.name == "error" || $0.name == "error_code" }),
+              codes.count == 1, let code = codes.first?.value, !code.isEmpty else {
+            throw SyncError.googleSignInFailed
+        }
+        return code
+    }
+
+    private static func base64URL(_ data: Data) -> String {
+        data.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
     }
 }
 
@@ -101,11 +159,17 @@ struct RemoteRow: Codable {
 
 struct Supabase: SyncTransport {
     private struct Password: Encodable { let email: String; let password: String }
+    private struct CodeExchange: Encodable { let auth_code: String; let code_verifier: String }
     private struct Refresh: Encodable { let refresh_token: String }
     private struct Push: Encodable { let changes: [Record] }
 
     func signIn(project: Project, email: String, password: String) async throws -> Connection {
         let auth: Auth = try await token(project, grant: "password", body: Password(email: email, password: password))
+        return Connection(project: project, auth: auth)
+    }
+
+    func exchangeCode(project: Project, code: String, verifier: String) async throws -> Connection {
+        let auth = try await token(project, grant: "pkce", body: CodeExchange(auth_code: code, code_verifier: verifier))
         return Connection(project: project, auth: auth)
     }
 
@@ -233,6 +297,7 @@ final class SyncController {
     private(set) var lastSync: Date?
 
     var connected: Bool { connection != nil }
+    var canSignInWithGoogle: Bool { GoogleSignIn.hostedProject != nil }
 
     init(library: Library) {
         self.library = library
@@ -248,6 +313,24 @@ final class SyncController {
         defer { busy = false }
         let project = try Project(url: url, key: key)
         let entry = try await remote.signIn(project: project, email: email, password: password)
+        try connect(entry)
+    }
+
+    func signInWithGoogle(authenticate: (URL) async throws -> URL) async throws {
+        guard !busy else { return }
+        guard let project = GoogleSignIn.hostedProject else { throw SyncError.googleUnavailable }
+        busy = true
+        defer { busy = false }
+        let attempt = try GoogleSignIn(project: project)
+        let callback = try await authenticate(attempt.authorizeURL)
+        try Task.checkCancellation()
+        let entry = try await remote.exchangeCode(project: project, code: attempt.code(from: callback),
+                                                  verifier: attempt.verifier)
+        try Task.checkCancellation()
+        try connect(entry)
+    }
+
+    private func connect(_ entry: Connection) throws {
         try library.bind(account: entry.account)
         try Credentials.save(entry)
         connection = entry
