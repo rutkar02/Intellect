@@ -4,6 +4,10 @@ Intellect is a native personal reading library for iOS 17+ and macOS 14+. Save a
 
 The logo uses the [Phosphor Spiral](https://icon-sets.iconify.design/ph/spiral/) under its [MIT license](Intellect/Assets.xcassets/PhosphorLicense.dataset/LICENSE.txt).
 
+## Open source
+
+Intellect is available under the [MIT License](LICENSE). Contributions and bug reports are welcome.
+
 ## Run on your devices
 
 Open [Intellect.xcodeproj](Intellect.xcodeproj) in Xcode 16 or later, select the **Intellect** scheme, choose **My Mac**, and press **Run**. The Mac target defaults to local ad hoc signing. The app works locally as soon as it launches.

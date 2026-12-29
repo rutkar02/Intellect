@@ -7,7 +7,7 @@ import UIKit
 #endif
 
 enum AppSection: String, CaseIterable, Identifiable {
-    case today = "Today", library = "Library", insights = "Insights", achievements = "Achievements"
+    case today = "Today", library = "Library", insights = "Insights", achievements = "Achievements", favorites = "Favorites"
     var id: Self { self }
     var icon: String {
         switch self {
@@ -15,6 +15,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .library: "books.vertical"
         case .insights: "chart.bar.xaxis"
         case .achievements: "sparkle"
+        case .favorites: "star"
         }
     }
 }
@@ -44,6 +45,9 @@ struct RootView: View {
     #if os(macOS)
     @AppStorage("macLastSection") private var section: AppSection = .today
     @AppStorage("macLastArticle") private var articleID: String?
+    @State private var sidebarVisibility = NavigationSplitViewVisibility.automatic
+    @State private var showsReaderOptions = false
+    @State private var hiddenReaderToolbar: NSToolbar?
     #else
     @State private var section: AppSection = .today
     @State private var articleID: String?
@@ -142,47 +146,52 @@ struct RootView: View {
 
     @ViewBuilder private var navigation: some View {
         #if os(macOS)
-        NavigationSplitView {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 8) {
-                    Image("SpiralMark")
-                        .renderingMode(.template)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 25, height: 25)
-                        .foregroundStyle(Palette.accent)
-                        .accessibilityHidden(true)
-                    Text("Intellect").font(.title2.weight(.semibold))
-                }.padding(.horizontal, 18).padding(.vertical, 18)
-                List(selection: Binding<AppSection?>(
-                    get: { section }, set: { if let choice = $0 { section = choice; articleID = nil } }
-                )) {
-                    ForEach(AppSection.allCases) { item in
-                        Label(item.rawValue, systemImage: item.icon).tag(item)
-                    }
-                    if let articleID, let entry = library.article(articleID) {
-                        ArticleActions(entry: entry, library: library, controls: readerControls, selection: readerControls.selection) {
-                            readerControls.sheet = $0
-                        }
-                    }
-                }.listStyle(.sidebar).scrollContentBackground(.hidden)
-                Button { sheet = .settings } label: {
-                    Label(sync.status, systemImage: sync.connected ? "arrow.triangle.2.circlepath" : "internaldrive")
-                        .font(.caption)
-                }.buttonStyle(.borderless).foregroundStyle(.secondary).padding(16)
-            }
-            .background(Palette.background)
-            .navigationSplitViewColumnWidth(min: 185, ideal: 215, max: 260)
+        let entry = articleID.flatMap { library.article($0) }
+        let reading = entry?.article.needsImportRepair == false
+        NavigationSplitView(columnVisibility: Binding(
+            get: { reading ? .detailOnly : sidebarVisibility },
+            set: { if !reading { sidebarVisibility = $0 } }
+        )) {
+            macSidebar(entry: entry)
+                .navigationSplitViewColumnWidth(min: 185, ideal: 215, max: 260)
         } detail: {
-            if let articleID, let entry = library.article(articleID) {
-                ReaderScreen(entry: entry, library: library, covered: sheet != nil, controls: readerControls) { self.articleID = nil }
-                    .id(articleID)
+            if let entry {
+                ReaderScreen(entry: entry, library: library, covered: sheet != nil, controls: readerControls,
+                             textHoverChanged: updateReaderHover) { self.articleID = nil }
+                    .overlay(alignment: .leading) {
+                        if reading && showsReaderOptions { readerOptions(for: entry) }
+                    }
+                    .id(entry.id)
             } else {
                 page(section)
                     .navigationTitle(section.rawValue)
                     .toolbar { homeToolbar }
             }
-        }.navigationSplitViewStyle(.balanced)
+        }
+        .navigationSplitViewStyle(.balanced)
+        .onChange(of: entry?.id) { _, _ in showsReaderOptions = false }
+        .onChange(of: reading, initial: true) { _, hidden in
+            updateReaderToolbar(hidden: hidden, window: NSApp.keyWindow ?? NSApp.mainWindow)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeMainNotification)) { notification in
+            if let window = notification.object as? NSWindow {
+                updateReaderToolbar(hidden: reading, window: window)
+            }
+        }
+        .task(id: reading) {
+            guard reading else { return }
+            // A restored article can appear before SwiftUI installs the window toolbar.
+            for _ in 0..<10 {
+                if let window = NSApp.mainWindow ?? NSApp.keyWindow, window.toolbar != nil {
+                    updateReaderToolbar(hidden: true, window: window)
+                    return
+                }
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+            }
+        }
+        .onExitCommand {
+            if reading { updateReaderHover(false) }
+        }
         #else
         NavigationStack {
             TabView(selection: $section) {
@@ -208,6 +217,114 @@ struct RootView: View {
         #endif
     }
 
+    #if os(macOS)
+    private func updateReaderHover(_ insideText: Bool) {
+        guard sheet == nil, readerControls.sheet == nil else { return }
+        showsReaderOptions = !insideText
+    }
+
+    private func macSidebar(entry: LibraryArticle?, inReader: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Image("SpiralMark")
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 25, height: 25)
+                    .foregroundStyle(Palette.accent)
+                    .accessibilityHidden(true)
+                Text("Intellect").font(.title2.weight(.semibold))
+            }.padding(.horizontal, 18).padding(.vertical, 18)
+            if inReader {
+                HStack(spacing: 16) {
+                    backButton
+                    readingSettingsButton
+                }.padding(.horizontal, 18).padding(.bottom, 8)
+            }
+            List(selection: Binding<AppSection?>(
+                get: { section }, set: { if let choice = $0 { select(choice) } }
+            )) {
+                ForEach(AppSection.allCases) { item in
+                    Label(item.rawValue, systemImage: item.icon).tag(item)
+                }
+                if let entry { articleActions(for: entry) }
+            }.listStyle(.sidebar).scrollContentBackground(.hidden)
+            Button { sheet = .settings } label: {
+                Label(sync.status, systemImage: sync.connected ? "arrow.triangle.2.circlepath" : "internaldrive")
+                    .font(.caption)
+            }.buttonStyle(.borderless).foregroundStyle(.secondary).padding(16)
+        }
+        .background(Palette.background)
+    }
+
+    private func readerOptions(for entry: LibraryArticle) -> some View {
+        GeometryReader { geometry in
+            let gutter = max(48, (geometry.size.width - CGFloat(library.preferences.width)) / 2)
+            if gutter >= 185 {
+                macSidebar(entry: entry, inReader: true)
+                    .frame(width: min(215, gutter))
+            } else {
+                VStack(spacing: 16) {
+                    backButton
+                    readingSettingsButton
+                    Menu("Article Actions", systemImage: "ellipsis.circle") { articleActions(for: entry) }
+                        .menuIndicator(.hidden)
+                        .help("Article Actions")
+                    Menu("Navigate", systemImage: "sidebar.left") {
+                        ForEach(AppSection.allCases) { item in
+                            Button(item.rawValue, systemImage: item.icon) { select(item) }
+                        }
+                        Button("Settings", systemImage: "gearshape") { sheet = .settings }
+                    }
+                    .menuIndicator(.hidden)
+                    .help("Navigate")
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .padding(.vertical, 14)
+                .frame(width: 44)
+                .background(Palette.surface, in: RoundedRectangle(cornerRadius: 12))
+                .padding(.top, 12)
+                .padding(.leading, 2)
+            }
+        }
+    }
+
+    private var backButton: some View {
+        Button("Back", systemImage: "chevron.left") { articleID = nil }
+            .keyboardShortcut("[", modifiers: .command)
+            .help("Back")
+    }
+
+    private var readingSettingsButton: some View {
+        Button("Reading Settings", systemImage: "textformat.size") { readerControls.sheet = .appearance }
+            .help("Reading Settings")
+    }
+
+    private func articleActions(for entry: LibraryArticle) -> some View {
+        ArticleActions(entry: entry, library: library, controls: readerControls, selection: readerControls.selection) {
+            readerControls.sheet = $0
+        }
+    }
+
+    private func select(_ section: AppSection) {
+        self.section = section
+        articleID = nil
+    }
+
+    private func updateReaderToolbar(hidden: Bool, window: NSWindow?) {
+        if hidden {
+            if let toolbar = window?.toolbar, toolbar.isVisible {
+                hiddenReaderToolbar = toolbar
+                toolbar.isVisible = false
+            }
+        } else {
+            hiddenReaderToolbar?.isVisible = true
+            hiddenReaderToolbar = nil
+        }
+    }
+    #endif
+
     @ToolbarContentBuilder private var homeToolbar: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
             Button("Save Article", systemImage: "plus") { sheet = .save }
@@ -231,6 +348,8 @@ struct RootView: View {
         case .achievements:
             AchievementsView(library: library)
                 .animation(.easeOut(duration: 0.35), value: milestonePulse)
+        case .favorites:
+            LibraryView(library: library, add: { sheet = .save }, open: open, collection: .favorites)
         }
     }
 }

@@ -34,6 +34,7 @@ struct ReaderScreen: View {
     let library: Library
     let covered: Bool
     let close: () -> Void
+    let textHoverChanged: ((Bool) -> Void)?
     @Environment(\.scenePhase) private var phase
     @State private var tracker: ReadingTracker
     @State private var position: Position
@@ -48,12 +49,14 @@ struct ReaderScreen: View {
     @State private var settingsSelection: ReaderSelection?
     @State private var isFullScreen = false
 
-    init(entry: LibraryArticle, library: Library, covered: Bool, controls: ReaderControls, close: @escaping () -> Void) {
+    init(entry: LibraryArticle, library: Library, covered: Bool, controls: ReaderControls,
+         textHoverChanged: ((Bool) -> Void)? = nil, close: @escaping () -> Void) {
         self.entry = entry
         self.library = library
         self.covered = covered
         self.controls = controls
         self.close = close
+        self.textHoverChanged = textHoverChanged
         _tracker = State(initialValue: ReadingTracker(articleID: entry.id, library: library))
         _position = State(initialValue: entry.position)
     }
@@ -65,7 +68,8 @@ struct ReaderScreen: View {
                     incompleteImport
                 } else {
                     ReaderWeb(entry: entry, preferences: library.preferences, annotations: library.annotations(for: entry.id),
-                              extendsIntoSafeArea: isFullScreen) {
+                              extendsIntoSafeArea: isFullScreen,
+                              cursorHidingEnabled: !covered && controls.sheet == nil) {
                         tracker.setReady($0)
                     } position: {
                         position = $0
@@ -78,12 +82,14 @@ struct ReaderScreen: View {
                         #if os(iOS)
                         toggleFullScreen()
                         #endif
-                    }
+                    } readingTextHover: { textHoverChanged?($0) }
                     #if os(iOS)
                     .ignoresSafeArea(.container, edges: isFullScreen ? .all : [])
                     .accessibilityAction(named: Text(isFullScreen ? "Show reading controls" : "Enter full-screen reading")) {
                         toggleFullScreen()
                     }
+                    #else
+                    .accessibilityAction(named: Text("Show reading controls")) { textHoverChanged?(false) }
                     #endif
                 }
             }

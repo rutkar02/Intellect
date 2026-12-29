@@ -1,5 +1,8 @@
 import SwiftUI
 import WebKit
+#if os(macOS)
+import AppKit
+#endif
 
 struct ReaderSelection: Equatable {
     let quote: String
@@ -11,11 +14,13 @@ struct ReaderWeb {
     let preferences: Preferences
     let annotations: [LibraryAnnotation]
     var extendsIntoSafeArea = false
+    var cursorHidingEnabled = true
     let ready: (Bool) -> Void
     let position: (Position) -> Void
     let selection: (ReaderSelection?) -> Void
     let interaction: () -> Void
     var readingTap: (() -> Void)? = nil
+    var readingTextHover: ((Bool) -> Void)? = nil
 
     @MainActor func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -26,7 +31,11 @@ struct ReaderWeb {
         bridge.add(coordinator, contentWorld: .defaultClient, name: "intellect")
         bridge.addUserScript(WKUserScript(source: Self.script, injectionTime: .atDocumentEnd,
                                          forMainFrameOnly: true, in: .defaultClient))
+        #if os(macOS)
+        let web = MacReaderWebView(frame: .zero, configuration: configuration)
+        #else
         let web = WKWebView(frame: .zero, configuration: configuration)
+        #endif
         web.navigationDelegate = coordinator
         #if os(iOS)
         web.isOpaque = false
@@ -38,6 +47,9 @@ struct ReaderWeb {
 
     @MainActor func update(_ web: WKWebView, coordinator: Coordinator) {
         coordinator.parent = self
+        #if os(macOS)
+        (web as? MacReaderWebView)?.cursorHidingEnabled = cursorHidingEnabled
+        #endif
         #if os(iOS)
         let insetBehavior: UIScrollView.ContentInsetAdjustmentBehavior = extendsIntoSafeArea ? .never : .automatic
         if web.scrollView.contentInsetAdjustmentBehavior != insetBehavior {
@@ -64,6 +76,9 @@ struct ReaderWeb {
     }
 
     @MainActor static func dismantle(_ web: WKWebView) {
+        #if os(macOS)
+        (web as? MacReaderWebView)?.stopCursorTracking()
+        #endif
         web.stopLoading()
         web.configuration.userContentController.removeScriptMessageHandler(forName: "intellect", contentWorld: .defaultClient)
         web.navigationDelegate = nil
@@ -89,7 +104,6 @@ struct ReaderWeb {
         var navigation: WKNavigation?
         var initialized = false
         var failed = false
-
         init(_ parent: ReaderWeb) { self.parent = parent }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -154,6 +168,8 @@ struct ReaderWeb {
                 parent.interaction()
             case "readingTap":
                 parent.readingTap?()
+            case "readingTextHover":
+                if let inside = data["inside"] as? Bool { parent.readingTextHover?(inside) }
             case "selection":
                 let quote = data["quote"] as? String ?? ""
                 let spans = (data["spans"] as? [[String: Any]] ?? []).compactMap { value -> HighlightSpan? in
@@ -216,6 +232,11 @@ struct ReaderWeb {
         let cover = article.coverData.map { "<img alt=\"\" src=\"data:image/jpeg;base64,\($0.base64EncodedString())\">" } ?? ""
         let byline = [article.author, article.url?.host ?? "", "\(article.minutes) min read"].filter { !$0.isEmpty }
         let language = Locale.current.language.languageCode?.identifier ?? "en"
+        #if os(macOS)
+        let sidePadding = "48px"
+        #else
+        let sidePadding = "clamp(22px,6vw,48px)"
+        #endif
         return #"""
         <!doctype html><html lang="\#(escape(language))"><head>
         <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -225,16 +246,16 @@ struct ReaderWeb {
           html { background: \#(theme.paper); color: \#(theme.ink); overflow-wrap: anywhere; }
           body { margin: 0; font-family: ui-serif, Georgia, serif; font-size: \#(prefs.fontSize)px;
                  line-height: \#(prefs.lineSpacing); }
-          main { max-width: \#(prefs.width)px; margin: auto; padding: clamp(28px,8vw,80px) clamp(22px,6vw,48px) 26vh; }
+          main { max-width: \#(prefs.width)px; margin: auto; padding: clamp(28px,8vw,80px) \#(sidePadding) 26vh; }
           h1 { font-weight: 650; font-size: clamp(2.1em, 6vw, 3em); line-height: 1.13; letter-spacing: -.035em; margin: 0 0 .35em; }
           .byline { font: 500 13px/1.6 -apple-system, sans-serif; opacity: .75; margin: 0 0 34px; }
           p { white-space: pre-wrap; margin: 0 0 1.15em; }
           img { display: block; width: 100%; max-height: 370px; object-fit: cover; border-radius: 12px; margin: 0 0 1.5em; }
           mark { color: inherit; background: \#(theme.highlight); border-radius: .15em; }
-        </style></head><body><main>
+        </style></head><body><main><article>
         <header id="b0"><h1>\#(escape(article.title))</h1><div class="byline">\#(escape(byline.joined(separator: "  ·  ")))</div>\#(cover)</header>
         \#(text)
-        </main></body></html>
+        </article></main></body></html>
         """#
     }
 
@@ -360,12 +381,104 @@ struct ReaderWeb {
       }, {passive:true});
       addEventListener('wheel', activity, {passive:true});
       addEventListener('keydown', activity);
+      const article = document.querySelector('article');
+      let mouse = null, insideText = null;
+      const reportTextHover = () => {
+        if (!enabled) return;
+        const bounds = article.getBoundingClientRect();
+        const inside = mouse !== null && mouse.x >= bounds.left && mouse.x < bounds.right &&
+          mouse.y >= bounds.top && mouse.y < bounds.bottom;
+        if (inside === insideText) return;
+        insideText = inside;
+        bridge.postMessage({type:'readingTextHover', inside});
+      };
+      addEventListener('pointermove', event => {
+        if (event.pointerType !== 'mouse' || event.buttons) return;
+        mouse = {x: event.clientX, y: event.clientY};
+        reportTextHover();
+      }, {passive:true});
+      document.documentElement.addEventListener('pointerleave', event => {
+        if (event.pointerType !== 'mouse') return;
+        mouse = null;
+        reportTextHover();
+      });
+      addEventListener('scroll', () => { if (mouse !== null) reportTextHover(); }, {passive:true});
+      addEventListener('resize', () => { if (mouse !== null) reportTextHover(); });
       document.addEventListener('selectionchange', notifySelection);
     })();
     """#
 }
 
 #if os(macOS)
+private final class MacReaderWebView: WKWebView {
+    var cursorHidingEnabled = true {
+        didSet {
+            if !cursorHidingEnabled { resetCursorIdle() }
+        }
+    }
+
+    private var trackingTask: Task<Void, Never>?
+    private var activityMonitor: Any?
+    private var lastMouseLocation: NSPoint?
+    private var lastActivity = ContinuousClock.now
+    private var cursorHidden = false
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        stopCursorTracking()
+        guard window != nil else { return }
+
+        activityMonitor = NSEvent.addLocalMonitorForEvents(matching: [
+            .mouseMoved, .mouseExited, .leftMouseDown, .rightMouseDown, .otherMouseDown,
+            .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel, .keyDown
+        ]) { [weak self] event in
+            self?.resetCursorIdle()
+            return event
+        }
+        trackingTask = Task { [weak self] in
+            while !Task.isCancelled {
+                self?.updateCursorIdle()
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+            }
+        }
+    }
+
+    func stopCursorTracking() {
+        trackingTask?.cancel()
+        trackingTask = nil
+        if let activityMonitor { NSEvent.removeMonitor(activityMonitor) }
+        activityMonitor = nil
+        lastMouseLocation = nil
+        resetCursorIdle()
+    }
+
+    private func updateCursorIdle() {
+        guard cursorHidingEnabled, NSApp.isActive, let window, window.isKeyWindow,
+              NSEvent.pressedMouseButtons == 0,
+              bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) else {
+            lastMouseLocation = nil
+            resetCursorIdle()
+            return
+        }
+        let location = NSEvent.mouseLocation
+        if lastMouseLocation != location {
+            lastMouseLocation = location
+            resetCursorIdle()
+        } else if !cursorHidden, ContinuousClock.now - lastActivity >= .seconds(5) {
+            NSCursor.hide()
+            cursorHidden = true
+        }
+    }
+
+    private func resetCursorIdle() {
+        lastActivity = .now
+        if cursorHidden {
+            NSCursor.unhide()
+            cursorHidden = false
+        }
+    }
+}
+
 extension ReaderWeb: NSViewRepresentable {
     func makeNSView(context: Context) -> WKWebView { makeWeb(context.coordinator) }
     func updateNSView(_ view: WKWebView, context: Context) { update(view, coordinator: context.coordinator) }

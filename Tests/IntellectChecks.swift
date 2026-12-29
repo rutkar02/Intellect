@@ -342,12 +342,13 @@ struct IntellectChecks {
         var positions: [Position] = []
         var selection: ReaderSelection?
         var readingTaps = 0
+        var pointerInText: [Bool] = []
         let host = ReaderWeb(entry: library.article(saved.id)!, preferences: library.preferences,
                              annotations: library.annotations(for: saved.id), ready: {
             ready = $0
             tracker.setReady($0)
         }, position: { positions.append($0) }, selection: { selection = $0 }, interaction: { tracker.interact() },
-           readingTap: { readingTaps += 1 })
+           readingTap: { readingTaps += 1 }, readingTextHover: { pointerInText.append($0) })
         let coordinator = host.makeCoordinator()
         let web = host.makeWeb(coordinator)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 500),
@@ -441,6 +442,22 @@ struct IntellectChecks {
             try await Task.sleep(for: .milliseconds(100))
         }
         try check(readingTaps == 1, "A single tap toggles the reader controls once")
+
+        _ = try await web.callAsyncJavaScript("""
+            const article = document.querySelector('article').getBoundingClientRect();
+            const move = x => document.body.dispatchEvent(new PointerEvent('pointermove', {
+                bubbles: true, pointerType: 'mouse', clientX: x, clientY: innerHeight / 2
+            }));
+            move(article.left + 20);
+            move(article.left + 30);
+            move(article.left - 10);
+            move(article.left + 20);
+            """, arguments: [:], in: nil, contentWorld: .defaultClient)
+        for _ in 0..<20 {
+            if pointerInText.count >= 3 { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try check(pointerInText == [true, false, true], "The reader reports each crossing of the article text boundary once")
 
         tracker.setVisible(true)
         try await Task.sleep(for: .milliseconds(710))

@@ -4,7 +4,8 @@ struct LibraryView: View {
     let library: Library
     let add: () -> Void
     let open: (String) -> Void
-    @State private var filter: Filter = .all
+    var collection: Filter? = nil
+    @State private var selectedFilter: Filter = .all
     @State private var sort: Sort = .newest
     @State private var search = ""
     @State private var tag: String?
@@ -34,6 +35,8 @@ struct LibraryView: View {
         var id: Self { self }
     }
 
+    private var filter: Filter { collection ?? selectedFilter }
+
     private var visible: [LibraryArticle] {
         library.articles.filter { entry in
             guard filter.includes(entry), tag == nil || entry.article.tags.contains(tag ?? "") else { return false }
@@ -61,11 +64,13 @@ struct LibraryView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 15) {
-                Menu {
-                    Picker("Collection", selection: $filter) {
-                        ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                } label: { Label(filter == .all ? "All articles" : filter.rawValue, systemImage: "line.3.horizontal.decrease") }
+                if collection == nil {
+                    Menu {
+                        Picker("Collection", selection: $selectedFilter) {
+                            ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
+                        }
+                    } label: { Label(filter == .all ? "All articles" : filter.rawValue, systemImage: "line.3.horizontal.decrease") }
+                }
                 Spacer()
                 if filter != .vault && filter != .history {
                     Menu {
@@ -103,13 +108,25 @@ struct LibraryView: View {
                     }.scrollContentBackground(.hidden)
                 }
             } else if visible.isEmpty {
-                ContentUnavailableView {
-                    Label(library.articles.isEmpty ? "Your reading library" : "No matching articles", systemImage: "books.vertical")
-                } description: {
-                    Text(library.articles.isEmpty ? "Save a link or paste an article to read offline." : "Choose another collection or adjust your search.")
-                } actions: {
-                    if library.articles.isEmpty { Button("Save Article", action: add).buttonStyle(.borderedProminent) }
-                }.frame(maxHeight: .infinity)
+                if collection == .favorites {
+                    if library.articles.contains(where: Filter.favorites.includes) {
+                        ContentUnavailableView("No matching favorites", systemImage: "star",
+                                               description: Text("Adjust your search or tag filter."))
+                            .frame(maxHeight: .infinity)
+                    } else {
+                        ContentUnavailableView("No favorites yet", systemImage: "star",
+                                               description: Text("Mark an article as a favorite to see it here."))
+                            .frame(maxHeight: .infinity)
+                    }
+                } else {
+                    ContentUnavailableView {
+                        Label(library.articles.isEmpty ? "Your reading library" : "No matching articles", systemImage: "books.vertical")
+                    } description: {
+                        Text(library.articles.isEmpty ? "Save a link or paste an article to read offline." : "Choose another collection or adjust your search.")
+                    } actions: {
+                        if library.articles.isEmpty { Button("Save Article", action: add).buttonStyle(.borderedProminent) }
+                    }.frame(maxHeight: .infinity)
+                }
             } else {
                 let times = library.statistics().articleTimes
                 List {
@@ -132,14 +149,16 @@ struct LibraryView: View {
                             Button("Delete", systemImage: "trash", role: .destructive) { deleting = entry }
                         }
                     }
-                    Button("Save Article", systemImage: "plus", action: add)
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.bordered)
-                        .buttonBorderShape(.circle)
-                        .controlSize(.large)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                        .listRowSeparator(.hidden)
+                    if collection == nil {
+                        Button("Save Article", systemImage: "plus", action: add)
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.circle)
+                            .controlSize(.large)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .listRowSeparator(.hidden)
+                    }
                 }.listStyle(.plain).scrollContentBackground(.hidden)
             }
         }
