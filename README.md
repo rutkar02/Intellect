@@ -4,7 +4,21 @@ Intellect is a native personal reading library for iOS 17+ and macOS 14+. Save a
 
 The logo uses the [Phosphor Spiral](https://icon-sets.iconify.design/ph/spiral/) under its [MIT license](Intellect/Assets.xcassets/PhosphorLicense.dataset/LICENSE.txt).
 
-[Download Intellect for Mac](https://github.com/rutkar02/Intellect/releases) · [Privacy policy](https://rutkar02.github.io/Intellect/privacy.html)
+[Download Intellect for Mac](https://github.com/rutkar02/Intellect/releases/latest) · [Privacy policy](https://rutkar02.github.io/Intellect/privacy.html)
+
+## Install on Mac
+
+Download `Intellect-macOS-universal.zip` from the [latest release](https://github.com/rutkar02/Intellect/releases/latest), unzip it, and drag **Intellect.app** to **Applications**. Open it from there.
+
+### If macOS says “Intellect” Not Opened
+
+The GitHub build is ad hoc signed and has no Apple notarization. If you downloaded it from the official release above, you can approve this specific copy in macOS.
+
+1. Click **Done** on the warning.
+2. Open **System Settings → Privacy & Security** and scroll to **Security**.
+3. Click **Open Anyway** next to the message about Intellect. Authenticate if prompted, then click **Open** to confirm.
+
+If **Open Anyway** is missing, try opening Intellect from **Applications** again, then return to **Privacy & Security**. [Apple’s first-launch instructions](https://support.apple.com/en-us/102445)
 
 ## Open source
 
