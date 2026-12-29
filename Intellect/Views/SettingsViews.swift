@@ -7,11 +7,6 @@ struct SettingsView: View {
     let sync: SyncController
     @Environment(\.dismiss) private var dismiss
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
-    @State private var url = ""
-    @State private var key = ""
-    @State private var email = ""
-    @State private var password = ""
-    @State private var showLogin = false
     @State private var issue: String?
     @State private var title = "Intellect"
     @State private var exportType = UTType.json
@@ -35,23 +30,10 @@ struct SettingsView: View {
                     if let message = sync.problem { Text(message).font(.callout).foregroundStyle(.secondary) }
                     if sync.connected {
                         Button("Sync Now") { Task { await sync.sync() } }.disabled(sync.busy)
-                        Button("Sign Out", role: .destructive) { sync.disconnect(); password = "" }.disabled(sync.busy)
+                        Button("Sign Out", role: .destructive) { sync.disconnect() }.disabled(sync.busy)
                     }
-                    if !sync.connected || sync.problem != nil {
-                        if sync.canSignInWithGoogle {
-                            Button("Continue with Google") { loginWithGoogle() }.disabled(sync.busy)
-                        }
-                        if showLogin {
-                            TextField("Project URL", text: $url)
-                            TextField("Publishable key", text: $key)
-                            TextField("Personal account email", text: $email)
-                            SecureField("Password", text: $password)
-                            Button("Sign In") { login() }.disabled(sync.busy || [url, key, email, password].contains(where: \.isEmpty))
-                        } else {
-                            Button(sync.canSignInWithGoogle ? "Use Your Own Supabase Project…" : "Connect Supabase…") {
-                                showLogin = true
-                            }.disabled(sync.busy)
-                        }
+                    if sync.canSignInWithGoogle && (!sync.connected || sync.problem != nil) {
+                        Button("Continue with Google") { loginWithGoogle() }.disabled(sync.busy)
                     }
                     if sync.busy { ProgressView() }
                 }
@@ -79,25 +61,12 @@ struct SettingsView: View {
         preferenceBinding(library, keyPath)
     }
 
-    private func login() {
-        Task {
-            do {
-                try await sync.signIn(url: url, key: key, email: email.trimmingCharacters(in: .whitespacesAndNewlines), password: password)
-                password = ""
-                showLogin = false
-                await sync.sync()
-            } catch { issue = error.localizedDescription }
-        }
-    }
-
     private func loginWithGoogle() {
         Task {
             do {
                 try await sync.signInWithGoogle { url in
                     try await webAuthenticationSession.authenticate(using: url, callbackURLScheme: GoogleSignIn.callbackScheme)
                 }
-                password = ""
-                showLogin = false
                 await sync.sync()
             } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
                 return

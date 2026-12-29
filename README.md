@@ -40,13 +40,9 @@ For iPhone:
 
 In a build configured for hosted sync, open **Settings → Sync → Continue with Google** and choose the same Google account on your Mac and iPhone. Intellect starts syncing after sign-in. Saving and reading on one device works without an account.
 
-### Use your own Supabase project
+The first sync merges anything already saved and downloads the other device’s data. Sync runs on app activation and every 15 seconds in the foreground. For a handoff, leave the reader or switch focus to flush the last interval, and use **Sync Now** if you need immediate transfer. A newly opened reader uses the latest synced location. Signing out keeps the local library. Sign back in with the same Google account to recover previously synced data after reinstalling. Local reading and queued edits continue while the server is offline.
 
-1. Create one Free project in [Supabase](https://supabase.com/dashboard). Open its **SQL Editor**, paste [the migration](supabase/migrations/202611280001_intellect.sql), and run it. The migration creates the sync table, authenticated write function, and owner-only read policy.
-2. In **Authentication → Users**, add your personal email and a unique password, with auto-confirm enabled. Keep email/password authentication enabled and disable public sign-ups in the Auth settings.
-3. Copy your project’s `https://<reference>.supabase.co` URL and its `sb_publishable_…` key from the project’s **Connect** panel. On each device, use **Intellect → Settings → Connect Supabase** and enter the project URL, publishable key, and the same personal account. Enter your password directly in Intellect.
-
-The first sync merges anything already saved and downloads the other device’s data. Sync runs on app activation and every 15 seconds in the foreground. For a handoff, leave the reader or switch focus to flush the last interval, and use **Sync Now** if you need immediate transfer. A newly opened reader uses the latest synced location. Signing out keeps the local library, which stays associated with its original Supabase account. After reinstalling, sign back into that account to recover previously synced data. If a Free project gets paused, restore it in the [Supabase dashboard](https://supabase.com/docs/guides/deployment/going-into-prod). Local reading and queued edits continue while the server is offline.
+Existing connections to a self-hosted project can continue syncing. If you sign out of one, Google sign-in cannot reconnect that library to its original project.
 
 ### Configure a hosted build
 

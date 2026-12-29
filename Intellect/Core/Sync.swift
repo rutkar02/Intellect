@@ -158,15 +158,9 @@ struct RemoteRow: Codable {
 }
 
 struct Supabase: SyncTransport {
-    private struct Password: Encodable { let email: String; let password: String }
     private struct CodeExchange: Encodable { let auth_code: String; let code_verifier: String }
     private struct Refresh: Encodable { let refresh_token: String }
     private struct Push: Encodable { let changes: [Record] }
-
-    func signIn(project: Project, email: String, password: String) async throws -> Connection {
-        let auth: Auth = try await token(project, grant: "password", body: Password(email: email, password: password))
-        return Connection(project: project, auth: auth)
-    }
 
     func exchangeCode(project: Project, code: String, verifier: String) async throws -> Connection {
         let auth = try await token(project, grant: "pkce", body: CodeExchange(auth_code: code, code_verifier: verifier))
@@ -305,15 +299,6 @@ final class SyncController {
             connection = try Credentials.read()
             if connected { status = "Waiting to sync" }
         } catch { problem = error.localizedDescription }
-    }
-
-    func signIn(url: String, key: String, email: String, password: String) async throws {
-        guard !busy else { return }
-        busy = true
-        defer { busy = false }
-        let project = try Project(url: url, key: key)
-        let entry = try await remote.signIn(project: project, email: email, password: password)
-        try connect(entry)
     }
 
     func signInWithGoogle(authenticate: (URL) async throws -> URL) async throws {
